@@ -4,11 +4,26 @@
  * ventanas de juicio exactas, partículas de impacto y estados de emoción de Bocchi.
  */
 
+import type { AudioPlayer } from './audioPlayer.ts'
 import { buildSong, DIFFICULTIES, type Difficulty, type Note, type Song } from './charts.ts'
 import { SynthAudio, type HitGrade } from './synthAudio.ts'
 
 export type BocchiMood = 'shy' | 'guitarhero' | 'glitch'
 export type Rank = 'S' | 'A' | 'B' | 'C'
+
+export interface CustomTrackRun {
+  song: Song
+  buffer: AudioBuffer
+  trackKey: string
+}
+
+interface AudioDriver {
+  pause(): void
+  resume(): void
+  stop(): void
+  getSongTime(): number
+  playHitSfx(lane: number, grade: HitGrade): void
+}
 
 export interface GameSnapshot {
   score: number
@@ -44,9 +59,13 @@ const EARLY_MISS_WINDOW = 0.205 // pulsación demasiado temprana consume nota co
 
 const STORAGE_PREFIX = 'bocchi_kessoku_hi_'
 
-export function getHighScore(diff: Difficulty): number {
+function buildStorageKey(diff: Difficulty, trackKey = ''): string {
+  return trackKey ? `${STORAGE_PREFIX}${trackKey}_${diff}` : `${STORAGE_PREFIX}${diff}`
+}
+
+export function getHighScore(diff: Difficulty, trackKey = ''): number {
   try {
-    const raw = window.localStorage.getItem(STORAGE_PREFIX + diff)
+    const raw = window.localStorage.getItem(buildStorageKey(diff, trackKey))
     const n = raw ? Number.parseInt(raw, 10) : 0
     return Number.isFinite(n) && n > 0 ? n : 0
   } catch {
@@ -54,11 +73,15 @@ export function getHighScore(diff: Difficulty): number {
   }
 }
 
-export function saveHighScore(diff: Difficulty, score: number): { highScore: number; isNewRecord: boolean } {
-  const prev = getHighScore(diff)
+export function saveHighScore(
+  diff: Difficulty,
+  score: number,
+  trackKey = '',
+): { highScore: number; isNewRecord: boolean } {
+  const prev = getHighScore(diff, trackKey)
   if (score > prev) {
     try {
-      window.localStorage.setItem(STORAGE_PREFIX + diff, String(score))
+      window.localStorage.setItem(buildStorageKey(diff, trackKey), String(score))
     } catch {
       // ignore storage errors
     }
@@ -109,12 +132,15 @@ interface FloatingJudge {
 export class RhythmGame {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
-  private audio: SynthAudio
+  private synthAudio: SynthAudio
+  private audioPlayer: AudioPlayer
+  private audio: AudioDriver
   private cb: RhythmGameCallbacks
 
   private song: Song | null = null
   private notes: ActiveNote[] = []
   private difficulty: Difficulty = 'normal'
+  private trackKey = ''
 
   private running = false
   private paused = false
@@ -143,12 +169,19 @@ export class RhythmGame {
   private particles: BurstParticle[] = []
   private floatingJudge: FloatingJudge | null = null
 
-  constructor(canvas: HTMLCanvasElement, audio: SynthAudio, callbacks: RhythmGameCallbacks) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    synthAudio: SynthAudio,
+    audioPlayer: AudioPlayer,
+    callbacks: RhythmGameCallbacks,
+  ) {
     this.canvas = canvas
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Canvas 2D no disponible')
     this.ctx = context
-    this.audio = audio
+    this.synthAudio = synthAudio
+    this.audioPlayer = audioPlayer
+    this.audio = synthAudio
     this.cb = callbacks
   }
 
@@ -167,10 +200,20 @@ export class RhythmGame {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   }
 
-  start(difficulty: Difficulty): void {
+  start(difficulty: Difficulty, customTrack?: CustomTrackRun): void {
     this.stop()
     this.difficulty = difficulty
-    this.song = buildSong(difficulty)
+
+    if (customTrack) {
+      this.audio = this.audioPlayer
+      this.song = customTrack.song
+      this.trackKey = customTrack.trackKey
+    } else {
+      this.audio = this.synthAudio
+      this.song = buildSong(difficulty)
+      this.trackKey = ''
+    }
+
     this.notes = this.song.notes.map((n) => ({ ...n, judged: false }))
 
     this.score = 0
@@ -195,7 +238,11 @@ export class RhythmGame {
     this.lastFrameMs = performance.now()
 
     this.emitHud(0)
-    this.audio.start(this.song)
+    if (customTrack) {
+      this.audioPlayer.start(customTrack.buffer, 1.5)
+    } else {
+      this.synthAudio.start(this.song)
+    }
     this.rafId = requestAnimationFrame((now) => this.loop(now))
   }
 
@@ -222,7 +269,8 @@ export class RhythmGame {
     cancelAnimationFrame(this.rafId)
     this.rafId = 0
     this.laneHeld = [false, false, false, false]
-    this.audio.stop()
+    this.synthAudio.stop()
+    this.audioPlayer.stop()
   }
 
   isRunning(): boolean {
@@ -479,7 +527,7 @@ export class RhythmGame {
   private finishSong(): void {
     const accuracy = this.getAccuracy()
     const rank = computeRank(accuracy)
-    const { highScore, isNewRecord } = saveHighScore(this.difficulty, this.score)
+    const { highScore, isNewRecord } = saveHighScore(this.difficulty, this.score, this.trackKey)
     const result: GameResult = {
       difficulty: this.difficulty,
       score: this.score,
@@ -562,7 +610,8 @@ export class RhythmGame {
     // Líneas guía de compás que caen con la música
     const barDuration = this.song.beat * 4
     const approach = this.song.approach
-    const firstBar = Math.max(1, Math.floor((songTime - 0.3) / barDuration))
+    const minBar = this.song.isCustomAudio ? 0 : 1
+    const firstBar = Math.max(minBar, Math.floor((songTime - 0.3) / barDuration))
     const lastBar = Math.min(this.song.bars, Math.ceil((songTime + approach) / barDuration))
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
     ctx.lineWidth = 1
@@ -690,8 +739,25 @@ export class RhythmGame {
       ctx.fill()
     }
 
-    // Cuenta regresiva inicial (4 pulsos de baqueta)
-    if (songTime >= 0 && songTime < this.song.countIn) {
+    // Cuenta regresiva inicial (4 pulsos de baqueta en synth, o lead-in 3-2-1 en pista real)
+    if (this.song.isCustomAudio && songTime < 0) {
+      const countNum = Math.min(3, Math.max(1, Math.ceil(-songTime * 2)))
+      const phase = (-songTime * 2) % 1
+      const scale = 1 + phase * 0.18
+      const label = (this.song.title ?? DIFFICULTIES[this.difficulty].subtitle).slice(0, 30)
+      ctx.save()
+      ctx.translate(w / 2, h * 0.36)
+      ctx.scale(scale, scale)
+      ctx.font = '700 44px "Space Grotesk", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = this.hexAlpha('#38bdf8', 0.55 + phase * 0.45)
+      ctx.fillText(String(countNum), 0, 0)
+      ctx.font = '500 12px "JetBrains Mono", monospace'
+      ctx.fillStyle = 'rgba(241, 238, 247, 0.72)'
+      ctx.fillText(`♪ ${label}`, 0, 38)
+      ctx.restore()
+    } else if (songTime >= 0 && songTime < this.song.countIn) {
       const beatIdx = Math.floor(songTime / this.song.beat)
       const countNum = Math.max(1, 4 - beatIdx)
       const beatPhase = (songTime % this.song.beat) / this.song.beat

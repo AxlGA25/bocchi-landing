@@ -262,7 +262,7 @@
           <div class="jam-card__info">
             <span class="eyebrow mono">// minijuego de ritmo</span>
             <h2 id="kessoku-title">Kessoku Jam</h2>
-            <p>¿Aguantas un ensayo completo sin que Bocchi se derrita? 4 carriles sincronizados con sintetizador de guitarra y batería en vivo vía Web Audio API, cero descargas externas.</p>
+            <p>¿Aguantas un ensayo completo sin que Bocchi se derrita? Juega con el sintetizador rock integrado o carga cualquier canción real (<code>.mp3</code>, <code>.ogg</code>, <code>.wav</code>) con detección automática de ritmo.</p>
 
             <div class="jam-lanes-preview" aria-hidden="true">
               <span style="--lc:#ff6eb4"><i></i><b class="mono">D</b></span>
@@ -275,6 +275,23 @@
           </div>
 
           <div class="jam-card__panel">
+            <div class="jam-tracks" aria-label="Selección de pista musical">
+              <div class="jam-tracks__row">
+                <button type="button" class="chip is-active" id="kessoku-src-synth">⚡ Synth Original</button>
+                <div class="jam-presets" id="kessoku-preset-list" hidden></div>
+                <label for="kessoku-file-input" class="jam-upload" id="kessoku-upload-btn" tabindex="0">
+                  <span>🎵 Cargar canción (.mp3 / .wav / .ogg)</span>
+                </label>
+                <input type="file" id="kessoku-file-input" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" class="sr-only" />
+              </div>
+
+              <div class="jam-track-banner" id="kessoku-track-banner" hidden aria-live="polite">
+                <span class="jam-track-banner__dot" aria-hidden="true"></span>
+                <span class="jam-track-banner__text mono" id="kessoku-track-status">Analizando ritmo...</span>
+                <button type="button" class="jam-track-banner__clear mono" id="kessoku-track-clear" aria-label="Volver al sintetizador">✕</button>
+              </div>
+            </div>
+
             <div class="jam-diffs" role="radiogroup" aria-label="Selecciona dificultad">
               <button type="button" class="jam-diff" role="radio" aria-checked="false" data-kessoku-diff="easy" id="diff-easy">
                 <div class="jam-diff__head">
@@ -413,6 +430,8 @@
             <strong class="mono" id="kessoku-acc">100.0%</strong>
           </div>
         </div>
+
+        <div class="ktrack-hud mono" id="kessoku-hud-track" aria-live="polite">♪ Synth Original · Ensayo en Starry</div>
 
         <div class="kprogress" aria-hidden="true">
           <div class="kprogress__bar" id="kessoku-progress-bar"></div>

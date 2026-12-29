@@ -32,6 +32,8 @@ export interface Song {
   approach: number // segundos que tarda una nota en caer hasta la línea
   notes: Note[]
   events: MusicEvent[]
+  isCustomAudio?: boolean
+  title?: string
 }
 
 export interface DifficultyInfo {

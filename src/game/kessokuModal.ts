@@ -1,18 +1,23 @@
 /**
- * Kessoku Jam — Integración UI: tarjeta en la landing, modal 100dvh con bloqueo de scroll,
- * controles de teclado (D, F, J, K activos SOLO con el modal abierto) y multitouch sin lag.
+ * Kessoku Jam — Integración UI: tarjeta en la landing, carga de canciones reales (.mp3/.wav/.ogg)
+ * con detección automática de ritmo, pistas opcionales en public/audio/, modal 100dvh con bloqueo
+ * de scroll, teclado (D, F, J, K activos SOLO con el modal abierto) y multitouch sin lag.
  */
 
+import { AudioPlayer } from './audioPlayer.ts'
+import { analyzeAudioBuffer, type BeatAnalysisResult } from './beatDetector.ts'
 import { DIFFICULTIES, type Difficulty } from './charts.ts'
 import {
   getHighScore,
   LANE_KEYS,
   RhythmGame,
   type BocchiMood,
+  type CustomTrackRun,
   type GameResult,
   type GameSnapshot,
 } from './rhythmGame.ts'
 import { SynthAudio } from './synthAudio.ts'
+import { fetchTrackArrayBuffer, PRESET_TRACKS, probeAvailableTracks, type PresetTrack } from './tracks.ts'
 
 const KEY_TO_LANE: Record<string, number> = {
   d: 0,
@@ -51,6 +56,32 @@ const RANK_CAPTION: Record<string, string> = {
   C: 'Bocchi se convirtió en polvo cibernético… ¿otra toma?',
 }
 
+interface LoadedCustomAudio {
+  id: string
+  sourceKind: 'upload' | 'preset'
+  presetId?: string
+  fileName: string
+  buffer: AudioBuffer
+  analyses: Partial<Record<Difficulty, BeatAnalysisResult>>
+}
+
+function formatDuration(sec: number): string {
+  const total = Math.max(1, Math.round(sec))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function sanitizeStorageSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 36) || 'custom'
+}
+
+const sleep = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms))
+
 export function initKessokuJam(): void {
   // Elementos de la sección en la landing
   const section = document.querySelector<HTMLElement>('#kessoku')
@@ -59,6 +90,15 @@ export function initKessokuJam(): void {
   const bpmEl = document.querySelector<HTMLElement>('#kessoku-diff-bpm')
   const recordEl = document.querySelector<HTMLElement>('#kessoku-best-score')
   const playBtn = document.querySelector<HTMLButtonElement>('#kessoku-play')
+
+  // Selector de fuente musical / carga de MP3
+  const synthSrcBtn = document.querySelector<HTMLButtonElement>('#kessoku-src-synth')
+  const presetListEl = document.querySelector<HTMLElement>('#kessoku-preset-list')
+  const uploadLabel = document.querySelector<HTMLElement>('#kessoku-upload-btn')
+  const fileInput = document.querySelector<HTMLInputElement>('#kessoku-file-input')
+  const trackBanner = document.querySelector<HTMLElement>('#kessoku-track-banner')
+  const trackStatus = document.querySelector<HTMLElement>('#kessoku-track-status')
+  const trackClearBtn = document.querySelector<HTMLButtonElement>('#kessoku-track-clear')
 
   // Elementos del modal fullscreen
   const modal = document.querySelector<HTMLElement>('#kessoku-modal')
@@ -73,6 +113,7 @@ export function initKessokuJam(): void {
   const scoreEl = document.querySelector<HTMLElement>('#kessoku-score')
   const comboEl = document.querySelector<HTMLElement>('#kessoku-combo')
   const accEl = document.querySelector<HTMLElement>('#kessoku-acc')
+  const hudTrackEl = document.querySelector<HTMLElement>('#kessoku-hud-track')
   const progressEl = document.querySelector<HTMLElement>('#kessoku-progress-bar')
 
   // Controles superiores del modal
@@ -103,36 +144,233 @@ export function initKessokuJam(): void {
   let selectedDiff: Difficulty = 'normal'
   let modalOpen = false
   let currentMood: BocchiMood = 'shy'
+  let loadedTrack: LoadedCustomAudio | null = null
+  let isAnalyzing = false
+  let analysisSeq = 0
 
-  const audio = new SynthAudio()
-  const game = new RhythmGame(canvas, audio, {
+  const synthAudio = new SynthAudio()
+  const audioPlayer = new AudioPlayer()
+  const game = new RhythmGame(canvas, synthAudio, audioPlayer, {
     onHudUpdate: (snap) => updateHud(snap),
     onFinish: (res) => showResults(res),
   })
 
-  /* ---------- Actualizar tarjeta de la landing ---------- */
+  /* ---------- Estado visual de fuente de audio y récords ---------- */
+  const updateSourceHighlight = () => {
+    const isSynth = loadedTrack === null
+    synthSrcBtn?.classList.toggle('is-active', isSynth)
+    uploadLabel?.classList.toggle('is-active', loadedTrack?.sourceKind === 'upload')
+    presetListEl?.querySelectorAll<HTMLButtonElement>('[data-preset-track]').forEach((btn) => {
+      const on = loadedTrack?.sourceKind === 'preset' && btn.dataset.presetTrack === loadedTrack.presetId
+      btn.classList.toggle('is-active', on)
+    })
+  }
+
+  const setBannerState = (
+    mode: 'hidden' | 'analyzing' | 'ready' | 'error',
+    message = '',
+  ) => {
+    if (!trackBanner || !trackStatus) return
+    if (mode === 'hidden') {
+      trackBanner.hidden = true
+      trackBanner.classList.remove('is-analyzing', 'is-error')
+      return
+    }
+    trackBanner.hidden = false
+    trackBanner.classList.toggle('is-analyzing', mode === 'analyzing')
+    trackBanner.classList.toggle('is-error', mode === 'error')
+    trackStatus.textContent = message
+    if (trackClearBtn) trackClearBtn.hidden = mode === 'analyzing'
+  }
+
   const refreshLandingCard = () => {
     const info = DIFFICULTIES[selectedDiff]
-    const hi = getHighScore(selectedDiff)
+    const activeTrackKey = loadedTrack?.id ?? ''
+    const hi = getHighScore(selectedDiff, activeTrackKey)
+
     diffBtns.forEach((btn) => {
       const active = btn.dataset.kessokuDiff === selectedDiff
       btn.classList.toggle('is-active', active)
       btn.setAttribute('aria-checked', String(active))
     })
-    if (subtitleEl) subtitleEl.textContent = info.subtitle
-    if (bpmEl) bpmEl.textContent = `${info.bpm} BPM · ~52 s`
-    if (recordEl) recordEl.textContent = hi.toLocaleString('es-MX')
 
-    // Actualizar también los récords individuales en cada tarjeta de dificultad si existen
+    updateSourceHighlight()
+
+    if (loadedTrack) {
+      const analysis = loadedTrack.analyses[selectedDiff]
+      if (subtitleEl) subtitleEl.textContent = `♪ ${loadedTrack.fileName}`
+      if (bpmEl) {
+        bpmEl.textContent = analysis
+          ? `${analysis.detectedBpm} BPM · ${formatDuration(analysis.audioDuration)} · ${analysis.noteCount} notas`
+          : `Analizando ritmo (${info.label})...`
+      }
+    } else {
+      if (subtitleEl) subtitleEl.textContent = info.subtitle
+      if (bpmEl) bpmEl.textContent = `${info.bpm} BPM · ~52 s`
+    }
+
+    if (recordEl) recordEl.textContent = hi.toLocaleString('es-MX')
+    playBtn.disabled = isAnalyzing
+
     diffBtns.forEach((btn) => {
       const d = btn.dataset.kessokuDiff as Difficulty | undefined
       const sub = btn.querySelector<HTMLElement>('[data-diff-hi]')
       if (d && sub) {
-        const score = getHighScore(d)
+        const score = getHighScore(d, activeTrackKey)
         sub.textContent = score > 0 ? `Récord: ${score.toLocaleString('es-MX')}` : 'Sin récord'
       }
     })
   }
+
+  /* ---------- Carga y análisis automático de ritmo (Beat Detection) ---------- */
+  const ensureTrackAnalysis = async (
+    track: LoadedCustomAudio,
+    diff: Difficulty,
+  ): Promise<BeatAnalysisResult | null> => {
+    const cached = track.analyses[diff]
+    if (cached) return cached
+
+    const token = ++analysisSeq
+    isAnalyzing = true
+    playBtn.disabled = true
+    setBannerState('analyzing', 'Analizando ritmo...')
+    const t0 = performance.now()
+
+    const analysis = await analyzeAudioBuffer(track.buffer, diff, track.fileName)
+    // Garantizar que el indicador "Analizando ritmo..." sea legible (~320 ms mínimo)
+    const elapsed = performance.now() - t0
+    if (elapsed < 320) await sleep(320 - elapsed)
+
+    if (token !== analysisSeq) return null
+
+    track.analyses[diff] = analysis
+    isAnalyzing = false
+    setBannerState(
+      'ready',
+      `♪ ${track.fileName} · ${analysis.detectedBpm} BPM · ${analysis.noteCount} notas`,
+    )
+    refreshLandingCard()
+    return analysis
+  }
+
+  const loadCustomArrayBuffer = async (
+    arrayBuffer: ArrayBuffer,
+    displayName: string,
+    idKey: string,
+    sourceKind: 'upload' | 'preset',
+    presetId?: string,
+  ) => {
+    const token = ++analysisSeq
+    isAnalyzing = true
+    playBtn.disabled = true
+    setBannerState('analyzing', 'Analizando ritmo...')
+    const t0 = performance.now()
+
+    try {
+      const decoded = await audioPlayer.decodeAudioData(arrayBuffer)
+      if (token !== analysisSeq) return
+
+      const analysis = await analyzeAudioBuffer(decoded, selectedDiff, displayName)
+      const elapsed = performance.now() - t0
+      if (elapsed < 360) await sleep(360 - elapsed)
+      if (token !== analysisSeq) return
+
+      loadedTrack = {
+        id: idKey,
+        sourceKind,
+        presetId,
+        fileName: displayName,
+        buffer: decoded,
+        analyses: { [selectedDiff]: analysis },
+      }
+      isAnalyzing = false
+      setBannerState(
+        'ready',
+        `♪ ${displayName} · ${analysis.detectedBpm} BPM · ${analysis.noteCount} notas`,
+      )
+      refreshLandingCard()
+    } catch {
+      if (token !== analysisSeq) return
+      isAnalyzing = false
+      loadedTrack = null
+      setBannerState('error', 'Formato de audio no compatible. Usa MP3, WAV u OGG.')
+      refreshLandingCard()
+    }
+  }
+
+  const switchToSynth = () => {
+    analysisSeq += 1
+    isAnalyzing = false
+    loadedTrack = null
+    setBannerState('hidden')
+    refreshLandingCard()
+  }
+
+  synthSrcBtn?.addEventListener('click', () => switchToSynth())
+  trackClearBtn?.addEventListener('click', () => switchToSynth())
+
+  uploadLabel?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      fileInput?.click()
+    }
+  })
+
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files?.[0]
+    fileInput.value = ''
+    if (!file) return
+
+    const idKey = `file_${sanitizeStorageSlug(file.name)}_${file.size}`
+    void file
+      .arrayBuffer()
+      .then((buf) => loadCustomArrayBuffer(buf, file.name, idKey, 'upload'))
+      .catch(() => {
+        isAnalyzing = false
+        setBannerState('error', 'No se pudo leer el archivo seleccionado.')
+        refreshLandingCard()
+      })
+  })
+
+  // Descubrir silenciosamente pistas opcionales configuradas en src/game/tracks.ts
+  void probeAvailableTracks(PRESET_TRACKS).then((available: PresetTrack[]) => {
+    if (!available.length || !presetListEl) return
+    presetListEl.innerHTML = ''
+    available.forEach((track) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'chip'
+      btn.dataset.presetTrack = track.id
+      btn.textContent = `♪ ${track.title}`
+      btn.addEventListener('click', () => {
+        void (async () => {
+          const token = ++analysisSeq
+          isAnalyzing = true
+          playBtn.disabled = true
+          setBannerState('analyzing', 'Analizando ritmo...')
+          const buf = await fetchTrackArrayBuffer(track.src)
+          if (token !== analysisSeq) return
+          if (!buf) {
+            // Si el archivo desapareció o no existe, volver limpio al sintetizador sin errores
+            isAnalyzing = false
+            switchToSynth()
+            return
+          }
+          const label = track.artist ? `${track.artist} — ${track.title}` : track.title
+          await loadCustomArrayBuffer(
+            buf,
+            label,
+            `preset_${sanitizeStorageSlug(track.id)}`,
+            'preset',
+            track.id,
+          )
+        })()
+      })
+      presetListEl.appendChild(btn)
+    })
+    presetListEl.hidden = false
+    updateSourceHighlight()
+  })
 
   diffBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -140,6 +378,9 @@ export function initKessokuJam(): void {
       if (!d) return
       selectedDiff = d
       refreshLandingCard()
+      if (loadedTrack && !loadedTrack.analyses[d]) {
+        void ensureTrackAnalysis(loadedTrack, d)
+      }
     })
   })
 
@@ -300,7 +541,18 @@ export function initKessokuJam(): void {
   window.addEventListener('pointercancel', onPointerEnd)
 
   /* ---------- Ciclo de vida del Modal ---------- */
-  const startRun = (diff: Difficulty) => {
+  const buildCustomRun = async (diff: Difficulty): Promise<CustomTrackRun | undefined> => {
+    if (!loadedTrack) return undefined
+    const analysis = await ensureTrackAnalysis(loadedTrack, diff)
+    if (!analysis) return undefined
+    return {
+      song: analysis.song,
+      buffer: loadedTrack.buffer,
+      trackKey: loadedTrack.id,
+    }
+  }
+
+  const startRun = async (diff: Difficulty) => {
     if (pauseScreen) pauseScreen.hidden = true
     if (resultScreen) resultScreen.hidden = true
     activeTouches.clear()
@@ -312,19 +564,36 @@ export function initKessokuJam(): void {
     if (moodBadge) moodBadge.textContent = MOOD_COPY.shy.badge
     if (moodDetail) moodDetail.textContent = MOOD_COPY.shy.detail
 
-    // Medir tras pintar el modal
+    const customRun = await buildCustomRun(diff)
+    if (!modalOpen) return
+
+    if (hudTrackEl) {
+      hudTrackEl.textContent = customRun && loadedTrack
+        ? `♪ ${loadedTrack.fileName} · ${DIFFICULTIES[diff].label} (${customRun.song.bpm} BPM)`
+        : `♪ Synth Original · ${DIFFICULTIES[diff].subtitle}`
+    }
+
     requestAnimationFrame(() => {
+      if (!modalOpen) return
       game.resize()
-      game.start(diff)
+      game.start(diff, customRun)
     })
   }
 
-  const openModal = (diff: Difficulty = selectedDiff) => {
+  const openModal = async (diff: Difficulty = selectedDiff) => {
+    if (isAnalyzing) return
     selectedDiff = diff
     refreshLandingCard()
 
     // Desbloquear Web Audio dentro del gesto directo del usuario
-    audio.unlock()
+    synthAudio.unlock()
+    audioPlayer.unlock()
+
+    // Si hay canción personalizada y aún no tiene chart en esta dificultad, asegurar antes de abrir
+    if (loadedTrack && !loadedTrack.analyses[diff]) {
+      const ready = await ensureTrackAnalysis(loadedTrack, diff)
+      if (!ready) return
+    }
 
     modalOpen = true
     modal.hidden = false
@@ -335,7 +604,7 @@ export function initKessokuJam(): void {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
 
-    startRun(diff)
+    void startRun(diff)
   }
 
   const closeModal = () => {
@@ -395,10 +664,14 @@ export function initKessokuJam(): void {
   }
 
   /* ---------- Eventos de botones ---------- */
-  playBtn.addEventListener('click', () => openModal(selectedDiff))
+  playBtn.addEventListener('click', () => {
+    void openModal(selectedDiff)
+  })
 
   muteBtn?.addEventListener('click', () => {
-    const muted = audio.toggleMute()
+    const muted = !synthAudio.isMuted()
+    synthAudio.setMuted(muted)
+    audioPlayer.setMuted(muted)
     muteBtn.setAttribute('aria-pressed', String(muted))
     muteBtn.classList.toggle('is-muted', muted)
     const label = muteBtn.querySelector<HTMLElement>('[data-mute-label]')
@@ -413,10 +686,14 @@ export function initKessokuJam(): void {
 
   closeBtn?.addEventListener('click', () => closeModal())
   resumeBtn?.addEventListener('click', () => resumeGame())
-  restartPauseBtn?.addEventListener('click', () => startRun(selectedDiff))
+  restartPauseBtn?.addEventListener('click', () => {
+    void startRun(selectedDiff)
+  })
   exitPauseBtn?.addEventListener('click', () => closeModal())
 
-  retryBtn?.addEventListener('click', () => startRun(selectedDiff))
+  retryBtn?.addEventListener('click', () => {
+    void startRun(selectedDiff)
+  })
   backBtn?.addEventListener('click', () => closeModal())
 
   // Redimensionar canvas limpio al girar el celular o cambiar tamaño de ventana

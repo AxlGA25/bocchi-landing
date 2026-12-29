@@ -20,7 +20,8 @@ npm run preview  # sirve dist/
 | Invitación de Discord | `index.html` → busca `DISCORD:` y pega tu enlace en `href` |
 | Respuestas del mini-chat | `src/chat.ts` → objeto `REPLIES` |
 | Presets de voz (texto de blend) | `src/main.ts` → objeto `PRESETS` |
-| Minijuego de ritmo *Kessoku Jam* | `src/game/` (`charts.ts`, `synthAudio.ts`, `rhythmGame.ts`, `kessokuModal.ts`) |
+| Minijuego de ritmo *Kessoku Jam* | `src/game/` (`charts.ts`, `synthAudio.ts`, `beatDetector.ts`, `audioPlayer.ts`, `rhythmGame.ts`, `kessokuModal.ts`) |
+| Canciones fijas opcionales | Coloca `.mp3`/`.ogg` en `public/audio/` y regístralas en `src/game/tracks.ts` (o cárgalas en vivo desde el botón **🎵 Cargar canción**) |
 | Colores / tipografías | `src/style.css` → variables en `:root` |
 
 ## Publicar en GitHub Pages
