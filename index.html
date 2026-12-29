@@ -392,127 +392,132 @@
     <!-- ============ KESSOKU JAM FULLSCREEN MODAL ============ -->
     <div class="kmodal" id="kessoku-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="Kessoku Jam">
       <div class="kmodal__shell">
-        <header class="kmodal__top">
-          <div class="kmood" id="kessoku-mood" data-mood="shy" aria-live="polite">
-            <img src="./src/assets/bocchi.webp" alt="" class="kmood__avatar" width="34" height="34" />
-            <div class="kmood__copy">
-              <span class="kmood__badge mono" id="kessoku-mood-badge">Nervous_Stage</span>
-              <span class="kmood__detail" id="kessoku-mood-detail">Temblando en escena (˶˃⤙˂˶)</span>
+        <div class="kmodal__chrome">
+          <header class="kmodal__top">
+            <div class="kmood" id="kessoku-mood" data-mood="shy" aria-live="polite">
+              <img src="./src/assets/bocchi.webp" alt="" class="kmood__avatar" width="30" height="30" />
+              <div class="kmood__copy">
+                <span class="kmood__badge mono" id="kessoku-mood-badge">Nervous_Stage</span>
+                <span class="kmood__detail" id="kessoku-mood-detail">Temblando en escena (˶˃⤙˂˶)</span>
+              </div>
             </div>
-          </div>
 
-          <div class="kmodal__controls">
-            <button type="button" class="kctrl mono" id="kessoku-mute" aria-pressed="false" aria-label="Silenciar audio">
-              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span data-mute-label>Audio</span>
-            </button>
-            <button type="button" class="kctrl mono" id="kessoku-pause" aria-label="Pausar juego">
-              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
-              <span>Pausa</span>
-            </button>
-            <button type="button" class="kctrl kctrl--close mono" id="kessoku-close" aria-label="Cerrar y volver a la landing">
-              <span>✕</span>
-            </button>
-          </div>
-        </header>
+            <div class="kmodal__controls">
+              <button type="button" class="kctrl mono" id="kessoku-mute" aria-pressed="false" aria-label="Silenciar audio">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span data-mute-label>Audio</span>
+              </button>
+              <button type="button" class="kctrl mono" id="kessoku-pause" aria-label="Pausar juego">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+                <span>Pausa</span>
+              </button>
+              <button type="button" class="kctrl kctrl--close mono" id="kessoku-close" aria-label="Cerrar y volver a la landing">
+                <span>✕</span>
+              </button>
+            </div>
+          </header>
 
-        <div class="khud" aria-label="Marcador">
-          <div class="khud__item">
-            <span class="mono">PUNTOS</span>
-            <strong class="mono" id="kessoku-score">0</strong>
-          </div>
-          <div class="khud__item">
-            <span class="mono">COMBO</span>
-            <strong class="mono" id="kessoku-combo">0</strong>
-          </div>
-          <div class="khud__item">
-            <span class="mono">PRECISIÓN</span>
-            <strong class="mono" id="kessoku-acc">100.0%</strong>
+          <div class="khud-row">
+            <div class="khud" aria-label="Marcador">
+              <div class="khud__item">
+                <span class="mono">PTS</span>
+                <strong class="mono" id="kessoku-score">0</strong>
+              </div>
+              <div class="khud__item">
+                <span class="mono">COMBO</span>
+                <strong class="mono" id="kessoku-combo">0</strong>
+              </div>
+              <div class="khud__item">
+                <span class="mono">ACC</span>
+                <strong class="mono" id="kessoku-acc">100.0%</strong>
+              </div>
+            </div>
+            <div class="ktrack-hud mono" id="kessoku-hud-track" aria-live="polite">♪ Synth Original · Ensayo en Starry</div>
           </div>
         </div>
 
-        <div class="ktrack-hud mono" id="kessoku-hud-track" aria-live="polite">♪ Synth Original · Ensayo en Starry</div>
+        <div class="kboard">
+          <div class="kprogress" aria-hidden="true">
+            <div class="kprogress__bar" id="kessoku-progress-bar"></div>
+          </div>
 
-        <div class="kprogress" aria-hidden="true">
-          <div class="kprogress__bar" id="kessoku-progress-bar"></div>
-        </div>
+          <div class="kstage">
+            <canvas id="kessoku-canvas"></canvas>
 
-        <div class="kstage">
-          <canvas id="kessoku-canvas"></canvas>
+            <!-- Overlay de pausa -->
+            <div class="koverlay" id="kessoku-pause-screen" hidden>
+              <div class="kdialog glass">
+                <span class="eyebrow mono">// ensayo en pausa</span>
+                <h3>Toma un respiro</h3>
+                <p>Bocchi aprovechó para esconderse detrás del amplificador.</p>
+                <div class="kdialog__actions">
+                  <button type="button" class="btn btn--primary" id="kessoku-resume">Continuar</button>
+                  <button type="button" class="btn btn--ghost" id="kessoku-restart-pause">Reiniciar</button>
+                  <button type="button" class="btn btn--ghost" id="kessoku-exit-pause">Volver a la landing</button>
+                </div>
+              </div>
+            </div>
 
-          <!-- Overlay de pausa -->
-          <div class="koverlay" id="kessoku-pause-screen" hidden>
-            <div class="kdialog glass">
-              <span class="eyebrow mono">// ensayo en pausa</span>
-              <h3>Toma un respiro</h3>
-              <p>Bocchi aprovechó para esconderse detrás del amplificador.</p>
-              <div class="kdialog__actions">
-                <button type="button" class="btn btn--primary" id="kessoku-resume">Continuar</button>
-                <button type="button" class="btn btn--ghost" id="kessoku-restart-pause">Reiniciar</button>
-                <button type="button" class="btn btn--ghost" id="kessoku-exit-pause">Volver a la landing</button>
+            <!-- Pantalla de resultados -->
+            <div class="koverlay" id="kessoku-results" hidden>
+              <div class="kdialog kdialog--results glass">
+                <div class="krank-wrap">
+                  <div class="krank" id="kessoku-res-rank" data-rank="S">S</div>
+                  <div>
+                    <span class="eyebrow mono">// fin del ensayo</span>
+                    <h3>Resultado</h3>
+                    <span class="knew-badge mono" id="kessoku-res-new" hidden>¡NUEVO RÉCORD!</span>
+                  </div>
+                </div>
+                <p class="kres-caption" id="kessoku-res-caption">¡Digna de Guitarhero!</p>
+
+                <dl class="kstats">
+                  <div>
+                    <dt class="mono">Puntuación</dt>
+                    <dd class="mono" id="kessoku-res-score">0</dd>
+                  </div>
+                  <div>
+                    <dt class="mono">Precisión</dt>
+                    <dd class="mono" id="kessoku-res-acc">100.0%</dd>
+                  </div>
+                  <div>
+                    <dt class="mono">Combo máx.</dt>
+                    <dd class="mono" id="kessoku-res-combo">0</dd>
+                  </div>
+                  <div>
+                    <dt class="mono">Récord</dt>
+                    <dd class="mono" id="kessoku-res-best">0</dd>
+                  </div>
+                </dl>
+
+                <p class="kbreakdown mono" id="kessoku-res-breakdown">PERFECT 0 · GOOD 0 · MISS 0</p>
+
+                <div class="kdialog__actions">
+                  <button type="button" class="btn btn--primary" id="kessoku-retry">Reintentar</button>
+                  <button type="button" class="btn btn--ghost" id="kessoku-back">Volver a la landing</button>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- Pantalla de resultados -->
-          <div class="koverlay" id="kessoku-results" hidden>
-            <div class="kdialog kdialog--results glass">
-              <div class="krank-wrap">
-                <div class="krank" id="kessoku-res-rank" data-rank="S">S</div>
-                <div>
-                  <span class="eyebrow mono">// fin del ensayo</span>
-                  <h3>Resultado</h3>
-                  <span class="knew-badge mono" id="kessoku-res-new" hidden>¡NUEVO RÉCORD!</span>
-                </div>
-              </div>
-              <p class="kres-caption" id="kessoku-res-caption">¡Digna de Guitarhero!</p>
-
-              <dl class="kstats">
-                <div>
-                  <dt class="mono">Puntuación</dt>
-                  <dd class="mono" id="kessoku-res-score">0</dd>
-                </div>
-                <div>
-                  <dt class="mono">Precisión</dt>
-                  <dd class="mono" id="kessoku-res-acc">100.0%</dd>
-                </div>
-                <div>
-                  <dt class="mono">Combo máx.</dt>
-                  <dd class="mono" id="kessoku-res-combo">0</dd>
-                </div>
-                <div>
-                  <dt class="mono">Récord</dt>
-                  <dd class="mono" id="kessoku-res-best">0</dd>
-                </div>
-              </dl>
-
-              <p class="kbreakdown mono" id="kessoku-res-breakdown">PERFECT 0 · GOOD 0 · MISS 0</p>
-
-              <div class="kdialog__actions">
-                <button type="button" class="btn btn--primary" id="kessoku-retry">Reintentar</button>
-                <button type="button" class="btn btn--ghost" id="kessoku-back">Volver a la landing</button>
-              </div>
-            </div>
+          <div class="kpads" id="kessoku-pads" aria-label="Teclas de piano de los 4 carriles">
+            <button type="button" class="kpad" data-lane="0" style="--lc:#ff6eb4" id="kpad-0" aria-label="Carril 1, tecla D">
+              <span class="kpad__bar"></span>
+              <span class="kpad__cap"><strong class="kpad__key mono">D</strong></span>
+            </button>
+            <button type="button" class="kpad" data-lane="1" style="--lc:#38bdf8" id="kpad-1" aria-label="Carril 2, tecla F">
+              <span class="kpad__bar"></span>
+              <span class="kpad__cap"><strong class="kpad__key mono">F</strong></span>
+            </button>
+            <button type="button" class="kpad" data-lane="2" style="--lc:#facc15" id="kpad-2" aria-label="Carril 3, tecla J">
+              <span class="kpad__bar"></span>
+              <span class="kpad__cap"><strong class="kpad__key mono">J</strong></span>
+            </button>
+            <button type="button" class="kpad" data-lane="3" style="--lc:#a855f7" id="kpad-3" aria-label="Carril 4, tecla K">
+              <span class="kpad__bar"></span>
+              <span class="kpad__cap"><strong class="kpad__key mono">K</strong></span>
+            </button>
           </div>
-        </div>
-
-        <div class="kpads" id="kessoku-pads" aria-label="Controles táctiles de carriles">
-          <button type="button" class="kpad" data-lane="0" style="--lc:#ff6eb4" id="kpad-0" aria-label="Carril 1, tecla D">
-            <span class="kpad__bar"></span>
-            <strong class="kpad__key mono">D</strong>
-          </button>
-          <button type="button" class="kpad" data-lane="1" style="--lc:#38bdf8" id="kpad-1" aria-label="Carril 2, tecla F">
-            <span class="kpad__bar"></span>
-            <strong class="kpad__key mono">F</strong>
-          </button>
-          <button type="button" class="kpad" data-lane="2" style="--lc:#facc15" id="kpad-2" aria-label="Carril 3, tecla J">
-            <span class="kpad__bar"></span>
-            <strong class="kpad__key mono">J</strong>
-          </button>
-          <button type="button" class="kpad" data-lane="3" style="--lc:#a855f7" id="kpad-3" aria-label="Carril 4, tecla K">
-            <span class="kpad__bar"></span>
-            <strong class="kpad__key mono">K</strong>
-          </button>
         </div>
       </div>
     </div>

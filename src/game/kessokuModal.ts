@@ -16,7 +16,7 @@ import {
   type GameResult,
   type GameSnapshot,
 } from './rhythmGame.ts'
-import { SynthAudio } from './synthAudio.ts'
+import { SynthAudio, type HitGrade } from './synthAudio.ts'
 import { fetchTrackArrayBuffer, PRESET_TRACKS, probeAvailableTracks, type PresetTrack } from './tracks.ts'
 
 const KEY_TO_LANE: Record<string, number> = {
@@ -148,11 +148,13 @@ export function initKessokuJam(): void {
   let isAnalyzing = false
   let analysisSeq = 0
 
+  const padHitTimers = [0, 0, 0, 0]
   const synthAudio = new SynthAudio()
   const audioPlayer = new AudioPlayer()
   const game = new RhythmGame(canvas, synthAudio, audioPlayer, {
     onHudUpdate: (snap) => updateHud(snap),
     onFinish: (res) => showResults(res),
+    onLaneJudge: (lane, grade) => flashPadHit(lane, grade),
   })
 
   /* ---------- Estado visual de fuente de audio y récords ---------- */
@@ -405,10 +407,26 @@ export function initKessokuJam(): void {
     if (pad) pad.classList.toggle('is-pressed', active)
   }
 
+  const flashPadHit = (lane: number, grade: HitGrade) => {
+    const pad = padBtns[lane]
+    if (!pad) return
+    window.clearTimeout(padHitTimers[lane])
+    delete pad.dataset.hit
+    // Forzar reflow mínimo para reiniciar la animación si hay notas rápidas seguidas
+    void pad.offsetWidth
+    pad.dataset.hit = grade.toLowerCase()
+    padHitTimers[lane] = window.setTimeout(() => {
+      delete pad.dataset.hit
+    }, 260)
+  }
+
   const clearAllPads = () => {
     for (let l = 0; l < 4; l++) {
+      window.clearTimeout(padHitTimers[l])
       game.releaseLane(l)
       setPadVisual(l, false)
+      const pad = padBtns[l]
+      if (pad) delete pad.dataset.hit
     }
   }
 

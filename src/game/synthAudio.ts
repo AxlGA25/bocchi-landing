@@ -5,10 +5,9 @@
  */
 
 import type { EventKind, MusicEvent, Song } from './charts.ts'
+import { triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
 
 export type HitGrade = 'PERFECT' | 'GOOD' | 'MISS'
-
-const LANE_HIT_FREQS = [587.33, 659.25, 739.99, 880.0] // D5, E5, F#5, A5
 
 export class SynthAudio {
   private ctx: AudioContext | null = null
@@ -191,36 +190,16 @@ export class SynthAudio {
     return this.muted
   }
 
-  /** Feedback sonoro sutil al acertar o fallar un carril. */
+  /** Efectos de sonido nítidos y ligeros al acertar o fallar un carril. */
   playHitSfx(lane: number, grade: HitGrade): void {
     if (!this.ctx || !this.sfxBus || this.muted || this.ctx.state !== 'running') return
-    const now = this.ctx.currentTime
-    if (grade === 'MISS') {
-      const osc = this.ctx.createOscillator()
-      const g = this.ctx.createGain()
-      osc.type = 'sawtooth'
-      osc.frequency.setValueAtTime(155, now)
-      osc.frequency.exponentialRampToValueAtTime(82, now + 0.11)
-      g.gain.setValueAtTime(0.14, now)
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12)
-      osc.connect(g).connect(this.sfxBus)
-      osc.start(now)
-      osc.stop(now + 0.13)
-      return
-    }
+    triggerHitSfx(this.ctx, this.sfxBus, lane, grade, 1.0)
+  }
 
-    const base = LANE_HIT_FREQS[lane] ?? 659.25
-    const osc = this.ctx.createOscillator()
-    const g = this.ctx.createGain()
-    osc.type = grade === 'PERFECT' ? 'triangle' : 'sine'
-    osc.frequency.setValueAtTime(base * 2, now)
-    osc.frequency.exponentialRampToValueAtTime(base, now + 0.045)
-    const peak = grade === 'PERFECT' ? 0.18 : 0.11
-    g.gain.setValueAtTime(peak, now)
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075)
-    osc.connect(g).connect(this.sfxBus)
-    osc.start(now)
-    osc.stop(now + 0.08)
+  /** Toque táctil sutil al presionar una tecla de piano sin nota cercana. */
+  playTapSfx(lane: number): void {
+    if (!this.ctx || !this.sfxBus || this.muted || this.ctx.state !== 'running') return
+    triggerTapSfx(this.ctx, this.sfxBus, lane, 1.0)
   }
 
   /* ---------- Scheduler ---------- */

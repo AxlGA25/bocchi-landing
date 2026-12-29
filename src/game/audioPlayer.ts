@@ -4,9 +4,8 @@
  * Pausa, Reanudar, Mute, Reintentar sin desfase y efectos de impacto ligeros.
  */
 
+import { triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
 import type { HitGrade } from './synthAudio.ts'
-
-const LANE_HIT_FREQS = [587.33, 659.25, 739.99, 880.0]
 
 export class AudioPlayer {
   private ctx: AudioContext | null = null
@@ -39,17 +38,25 @@ export class AudioPlayer {
         return null
       }
 
+      const limiter = this.ctx.createDynamicsCompressor()
+      limiter.threshold.value = -8
+      limiter.knee.value = 12
+      limiter.ratio.value = 8
+      limiter.attack.value = 0.002
+      limiter.release.value = 0.12
+
       this.masterGain = this.ctx.createGain()
       this.masterGain.gain.value = this.muted ? 0 : 0.9
 
       this.trackGain = this.ctx.createGain()
-      this.trackGain.gain.value = 0.88
+      this.trackGain.gain.value = 0.82
 
       this.sfxGain = this.ctx.createGain()
-      this.sfxGain.gain.value = 0.24 // Sutil para no tapar la canción real
+      this.sfxGain.gain.value = 0.56 // Nítido pero equilibrado para no saturar la canción real
 
-      this.trackGain.connect(this.masterGain)
-      this.sfxGain.connect(this.masterGain)
+      this.trackGain.connect(limiter)
+      this.sfxGain.connect(limiter)
+      limiter.connect(this.masterGain)
       this.masterGain.connect(this.ctx.destination)
     }
 
@@ -163,21 +170,12 @@ export class AudioPlayer {
 
   playHitSfx(lane: number, grade: HitGrade): void {
     if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return
-    if (grade === 'MISS') return // No ensuciar la canción real en fallos
+    triggerHitSfx(this.ctx, this.sfxGain, lane, grade, 0.95)
+  }
 
-    const now = this.ctx.currentTime
-    const base = LANE_HIT_FREQS[lane] ?? 659.25
-    const osc = this.ctx.createOscillator()
-    const g = this.ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(base * 2, now)
-    osc.frequency.exponentialRampToValueAtTime(base * 1.25, now + 0.035)
-    const peak = grade === 'PERFECT' ? 0.16 : 0.1
-    g.gain.setValueAtTime(peak, now)
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055)
-    osc.connect(g).connect(this.sfxGain)
-    osc.start(now)
-    osc.stop(now + 0.06)
+  playTapSfx(lane: number): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return
+    triggerTapSfx(this.ctx, this.sfxGain, lane, 0.9)
   }
 
   private spawnBufferSource(buffer: AudioBuffer, when: number, offset: number): void {

@@ -47,9 +47,9 @@ export interface DifficultyInfo {
 }
 
 export const DIFFICULTIES: Record<Difficulty, DifficultyInfo> = {
-  easy: { label: 'Fácil', subtitle: 'Práctica en el clóset', bpm: 100, bars: 21, approach: 1.7, stars: 1, seed: 0xb0cc41 },
-  normal: { label: 'Normal', subtitle: 'Ensayo en Starry', bpm: 120, bars: 27, approach: 1.35, stars: 2, seed: 0x57a77 },
-  hard: { label: 'Difícil', subtitle: 'Modo Guitarhero', bpm: 150, bars: 33, approach: 1.05, stars: 3, seed: 0x6e7042 },
+  easy: { label: 'Fácil', subtitle: 'Práctica en el clóset', bpm: 100, bars: 21, approach: 1.82, stars: 1, seed: 0xb0cc41 },
+  normal: { label: 'Normal', subtitle: 'Ensayo en Starry', bpm: 120, bars: 27, approach: 1.48, stars: 2, seed: 0x57a77 },
+  hard: { label: 'Difícil', subtitle: 'Modo Guitarhero', bpm: 150, bars: 33, approach: 1.18, stars: 3, seed: 0x6e7042 },
 }
 
 /* ---------- utilidades ---------- */
