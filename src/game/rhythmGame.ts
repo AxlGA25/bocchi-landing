@@ -1,7 +1,10 @@
 /**
- * Kessoku Jam — Motor principal en HTML5 Canvas (4 carriles estilo osu!mania / Piano Tiles).
- * Maneja renderizado de alta densidad (DPR), notas anchas y legibles, ventanas amigables por
- * dificultad, haces de luz intensos al lograr PERFECT, partículas aditivas y estados de Bocchi.
+ * Kessoku Jam — Motor principal en HTML5 Canvas de alto rendimiento (60+ FPS constantes en móvil y PC).
+ * Optimizaciones clave:
+ * - Cero `ctx.shadowBlur` y cero `createLinearGradient` / `createRadialGradient` dentro del render loop.
+ * - Sprites pre-renderizados en offscreen canvas (notas con halo neón, receptores, destellos y textos de juicio).
+ * - Tope inteligente de DPR (máx. 1.5 en móvil, 2.0 en escritorio) y contexto opaco (`alpha: false`).
+ * - Object pools fijos sin allocaciones por frame (máx. 40 partículas activas, ~8–10 por PERFECT).
  */
 
 import type { AudioPlayer } from './audioPlayer.ts'
@@ -61,14 +64,16 @@ interface TimingWindows {
   earlyMiss: number
 }
 
-// Ventanas de tiempo amigables y responsivas adaptadas por dificultad
 const TIMING_BY_DIFF: Record<Difficulty, TimingWindows> = {
   easy: { perfect: 0.105, good: 0.195, earlyMiss: 0.265 },
   normal: { perfect: 0.09, good: 0.172, earlyMiss: 0.245 },
   hard: { perfect: 0.078, good: 0.15, earlyMiss: 0.22 },
 }
 
-const MAX_PARTICLES = 140
+const MAX_PARTICLES = 40
+const MAX_RINGS = 10
+const MAX_VISIBLE_NOTES = 64
+const GLOW_PAD = 10
 const STORAGE_PREFIX = 'bocchi_kessoku_hi_'
 
 function buildStorageKey(diff: Difficulty, trackKey = ''): string {
@@ -109,6 +114,33 @@ export function computeRank(accuracy: number): Rank {
   return 'C'
 }
 
+function hexRgba(hex: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha))
+  const num = Number.parseInt(hex.slice(1), 16)
+  const r = (num >> 16) & 255
+  const g = (num >> 8) & 255
+  const b = num & 255
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`
+}
+
+function traceRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + rad, y)
+  ctx.arcTo(x + w, y, x + w, y + h, rad)
+  ctx.arcTo(x + w, y + h, x, y + h, rad)
+  ctx.arcTo(x, y + h, x, y, rad)
+  ctx.arcTo(x, y, x + w, y, rad)
+  ctx.closePath()
+}
+
 interface ActiveNote extends Note {
   judged: boolean
   hitGrade?: HitGrade
@@ -122,6 +154,7 @@ interface BurstParticle {
   life: number
   maxLife: number
   color: string
+  haloColor: string
   size: number
   sparkle: boolean
 }
@@ -131,17 +164,32 @@ interface HitRing {
   life: number
   maxLife: number
   color: string
-  grade: HitGrade
   scaleMax: number
 }
 
 interface FloatingJudge {
   text: HitGrade
-  color: string
-  laneColor: string
   comboSnapshot: number
   life: number
   maxLife: number
+}
+
+interface CachedGradients {
+  bgShy: CanvasGradient
+  bgGuitarhero: CanvasGradient
+  bgGlitch: CanvasGradient
+  pressBeam: CanvasGradient[]
+  goodBeam: CanvasGradient[]
+  perfectBeam: CanvasGradient[]
+  perfectCore: CanvasGradient
+  missBeam: CanvasGradient
+  hitLineFlare: CanvasGradient[]
+}
+
+interface SpriteBox {
+  canvas: HTMLCanvasElement
+  logicalW: number
+  logicalH: number
 }
 
 export class RhythmGame {
@@ -154,6 +202,7 @@ export class RhythmGame {
 
   private song: Song | null = null
   private notes: ActiveNote[] = []
+  private firstUnjudgedIdx = 0
   private difficulty: Difficulty = 'normal'
   private trackKey = ''
 
@@ -162,9 +211,22 @@ export class RhythmGame {
   private rafId = 0
   private lastFrameMs = 0
 
+  private isMobile = false
+  private dpr = 1
   private width = 390
   private height = 600
   private hitY = 530
+  private notePad = 6
+  private noteH = 28
+
+  // Caché de gradientes y sprites offscreen (cero shadowBlur en runtime)
+  private grads: CachedGradients | null = null
+  private noteSprites: SpriteBox[] = []
+  private receptorIdleSprites: SpriteBox[] = []
+  private receptorActiveSprites: SpriteBox[] = []
+  private receptorMissSprite: SpriteBox | null = null
+  private flareSprites: SpriteBox[] = []
+  private judgeSprites: Record<HitGrade, SpriteBox> | null = null
 
   // Estado de partida
   private score = 0
@@ -177,18 +239,62 @@ export class RhythmGame {
   private mood: BocchiMood = 'shy'
   private lastGrade: HitGrade | null = null
 
-  // Iluminación y feedback visual por carril
-  private laneFlash = [0, 0, 0, 0] // brillo al presionar tecla
-  private lanePerfectBeam = [0, 0, 0, 0] // haz vertical brillante a todo lo alto en PERFECT
-  private laneGoodBeam = [0, 0, 0, 0] // brillo moderado en GOOD
-  private laneMissFlash = [0, 0, 0, 0] // parpadeo rojo/glitch sutil en MISS
+  // Iluminación por carril
+  private laneFlash = [0, 0, 0, 0]
+  private lanePerfectBeam = [0, 0, 0, 0]
+  private laneGoodBeam = [0, 0, 0, 0]
+  private laneMissFlash = [0, 0, 0, 0]
   private laneHeld = [false, false, false, false]
-  private hitLineFlash = 0 // destello intenso en la línea de acierto
-  private hitLineColor = '#facc15'
+  private hitLineFlash = 0
+  private hitLineLane = 0
 
-  private rings: HitRing[] = []
-  private particles: BurstParticle[] = []
-  private floatingJudge: FloatingJudge | null = null
+  // Object pools pre-asignados (cero GC por frame)
+  private particlePool: BurstParticle[] = Array.from({ length: MAX_PARTICLES }, () => ({
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    life: 0,
+    maxLife: 1,
+    color: '#ffffff',
+    haloColor: 'rgba(255, 255, 255, 0.25)',
+    size: 3,
+    sparkle: false,
+  }))
+  private activeParticles = 0
+
+  private ringPool: HitRing[] = Array.from({ length: MAX_RINGS }, () => ({
+    lane: 0,
+    life: 0,
+    maxLife: 1,
+    color: '#ffffff',
+    scaleMax: 0.5,
+  }))
+  private activeRings = 0
+
+  private visibleIdxBuf = new Int32Array(MAX_VISIBLE_NOTES)
+  private visibleYBuf = new Float32Array(MAX_VISIBLE_NOTES)
+
+  private floatingJudge: FloatingJudge = {
+    text: 'PERFECT',
+    comboSnapshot: 0,
+    life: 1,
+    maxLife: 1,
+  }
+  private hasFloatingJudge = false
+
+  private hudSnapshot: GameSnapshot = {
+    score: 0,
+    combo: 0,
+    maxCombo: 0,
+    accuracy: 100,
+    perfect: 0,
+    good: 0,
+    miss: 0,
+    mood: 'shy',
+    progress: 0,
+    lastGrade: null,
+  }
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -197,7 +303,8 @@ export class RhythmGame {
     callbacks: RhythmGameCallbacks,
   ) {
     this.canvas = canvas
-    const context = canvas.getContext('2d')
+    // alpha: false evita que el compositor mezcle transparencia con el DOM detrás a 60 FPS
+    const context = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d')
     if (!context) throw new Error('Canvas 2D no disponible')
     this.ctx = context
     this.synthAudio = synthAudio
@@ -210,15 +317,26 @@ export class RhythmGame {
     const rect = this.canvas.getBoundingClientRect()
     const w = Math.max(260, Math.floor(rect.width))
     const h = Math.max(280, Math.floor(rect.height))
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
 
+    this.isMobile =
+      window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches
+    const maxDpr = this.isMobile ? 1.5 : 2
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr)
+
+    this.dpr = dpr
     this.width = w
     this.height = h
     this.hitY = Math.round(h * 0.885)
 
+    const laneW = w / 4
+    this.notePad = Math.max(4, Math.round(laneW * 0.055))
+    this.noteH = Math.max(24, Math.min(34, Math.round(h * 0.052)))
+
     this.canvas.width = Math.round(w * dpr)
     this.canvas.height = Math.round(h * dpr)
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+    this.buildRenderCache()
   }
 
   start(difficulty: Difficulty, customTrack?: CustomTrackRun): void {
@@ -236,6 +354,7 @@ export class RhythmGame {
     }
 
     this.notes = this.song.notes.map((n) => ({ ...n, judged: false }))
+    this.firstUnjudgedIdx = 0
 
     this.score = 0
     this.combo = 0
@@ -253,9 +372,9 @@ export class RhythmGame {
     this.laneMissFlash = [0, 0, 0, 0]
     this.laneHeld = [false, false, false, false]
     this.hitLineFlash = 0
-    this.rings = []
-    this.particles = []
-    this.floatingJudge = null
+    this.activeParticles = 0
+    this.activeRings = 0
+    this.hasFloatingJudge = false
 
     this.resize()
     this.running = true
@@ -319,10 +438,9 @@ export class RhythmGame {
     const t = this.audio.getSongTime()
     const win = TIMING_BY_DIFF[this.difficulty]
 
-    // Buscar la nota no juzgada más cercana en este carril
     let best: ActiveNote | null = null
     let bestAbs = Infinity
-    for (let i = 0; i < this.notes.length; i++) {
+    for (let i = this.firstUnjudgedIdx; i < this.notes.length; i++) {
       const n = this.notes[i]
       if (n.judged || n.lane !== lane) continue
       const dt = t - n.t
@@ -335,7 +453,6 @@ export class RhythmGame {
     }
 
     if (!best) {
-      // Toque en vacío: clic táctil suave sin penalizar combo
       this.audio.playTapSfx(lane)
       return
     }
@@ -343,14 +460,17 @@ export class RhythmGame {
     if (bestAbs <= win.perfect) {
       best.judged = true
       best.hitGrade = 'PERFECT'
+      this.advanceUnjudgedCursor()
       this.registerJudgment(lane, 'PERFECT')
     } else if (bestAbs <= win.good) {
       best.judged = true
       best.hitGrade = 'GOOD'
+      this.advanceUnjudgedCursor()
       this.registerJudgment(lane, 'GOOD')
     } else if (bestAbs <= win.earlyMiss) {
       best.judged = true
       best.hitGrade = 'MISS'
+      this.advanceUnjudgedCursor()
       this.registerJudgment(lane, 'MISS')
     } else {
       this.audio.playTapSfx(lane)
@@ -363,7 +483,6 @@ export class RhythmGame {
     }
   }
 
-  /** Permite tocar directamente sobre el canvas para activar el carril correspondiente. */
   pressAtCanvasX(clientX: number): number {
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width <= 0) return -1
@@ -371,6 +490,275 @@ export class RhythmGame {
     const lane = Math.max(0, Math.min(3, Math.floor(rel * 4)))
     this.pressLane(lane)
     return lane
+  }
+
+  private advanceUnjudgedCursor(): void {
+    while (
+      this.firstUnjudgedIdx < this.notes.length &&
+      this.notes[this.firstUnjudgedIdx].judged
+    ) {
+      this.firstUnjudgedIdx++
+    }
+  }
+
+  /* ---------- Pre-cálculo de gradientes y sprites offscreen ---------- */
+
+  private buildRenderCache(): void {
+    const ctx = this.ctx
+    const w = this.width
+    const h = this.height
+    const hitY = this.hitY
+    const laneW = w / 4
+    const nw = Math.max(16, laneW - this.notePad * 2)
+    const nh = this.noteH
+    const noteRadius = 9
+
+    const bgShy = ctx.createLinearGradient(0, 0, 0, h)
+    bgShy.addColorStop(0, '#0e0c18')
+    bgShy.addColorStop(1, '#090811')
+
+    const bgGuitarhero = ctx.createLinearGradient(0, 0, 0, h)
+    bgGuitarhero.addColorStop(0, '#220f2c')
+    bgGuitarhero.addColorStop(1, '#0c0916')
+
+    const bgGlitch = ctx.createLinearGradient(0, 0, 0, h)
+    bgGlitch.addColorStop(0, '#250c18')
+    bgGlitch.addColorStop(1, '#0b0a12')
+
+    const pressTop = hitY - h * 0.54
+    const goodTop = hitY - h * 0.68
+    const missTop = hitY - h * 0.42
+    const flareHalf = 34
+
+    const pressBeam: CanvasGradient[] = []
+    const goodBeam: CanvasGradient[] = []
+    const perfectBeam: CanvasGradient[] = []
+    const hitLineFlare: CanvasGradient[] = []
+
+    for (let l = 0; l < 4; l++) {
+      const c = LANE_COLORS[l]
+
+      const pg = ctx.createLinearGradient(0, pressTop, 0, h)
+      pg.addColorStop(0, 'rgba(0, 0, 0, 0)')
+      pg.addColorStop(0.7, hexRgba(c, 0.24))
+      pg.addColorStop(1, hexRgba(c, 0.48))
+      pressBeam.push(pg)
+
+      const gg = ctx.createLinearGradient(0, goodTop, 0, h)
+      gg.addColorStop(0, 'rgba(0, 0, 0, 0)')
+      gg.addColorStop(0.72, hexRgba(c, 0.28))
+      gg.addColorStop(0.9, hexRgba(c, 0.46))
+      gg.addColorStop(1, hexRgba(c, 0.25))
+      goodBeam.push(gg)
+
+      const pfg = ctx.createLinearGradient(0, 0, 0, h)
+      pfg.addColorStop(0, hexRgba(c, 0.18))
+      pfg.addColorStop(0.45, hexRgba(c, 0.34))
+      pfg.addColorStop(0.85, hexRgba(c, 0.72))
+      pfg.addColorStop(0.89, 'rgba(255, 255, 255, 0.75)')
+      pfg.addColorStop(1, hexRgba(c, 0.45))
+      perfectBeam.push(pfg)
+
+      const hfg = ctx.createLinearGradient(0, hitY - flareHalf, 0, hitY + flareHalf)
+      hfg.addColorStop(0, 'rgba(255, 255, 255, 0)')
+      hfg.addColorStop(0.38, hexRgba(c, 0.34))
+      hfg.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)')
+      hfg.addColorStop(0.62, hexRgba(c, 0.34))
+      hfg.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      hitLineFlare.push(hfg)
+    }
+
+    const perfectCore = ctx.createLinearGradient(0, 0, 0, h)
+    perfectCore.addColorStop(0, 'rgba(255, 255, 255, 0)')
+    perfectCore.addColorStop(0.48, 'rgba(255, 255, 255, 0.24)')
+    perfectCore.addColorStop(0.88, 'rgba(255, 255, 255, 0.72)')
+    perfectCore.addColorStop(1, 'rgba(255, 255, 255, 0.12)')
+
+    const missBeam = ctx.createLinearGradient(0, missTop, 0, h)
+    missBeam.addColorStop(0, 'rgba(251, 113, 133, 0)')
+    missBeam.addColorStop(1, 'rgba(251, 113, 133, 0.32)')
+
+    this.grads = {
+      bgShy,
+      bgGuitarhero,
+      bgGlitch,
+      pressBeam,
+      goodBeam,
+      perfectBeam,
+      perfectCore,
+      missBeam,
+      hitLineFlare,
+    }
+
+    // Construir sprites offscreen para notas, receptores y destellos (sin shadowBlur en runtime)
+    this.noteSprites = []
+    this.receptorIdleSprites = []
+    this.receptorActiveSprites = []
+    this.flareSprites = []
+
+    for (let l = 0; l < 4; l++) {
+      const color = LANE_COLORS[l]
+      this.noteSprites.push(this.bakeNoteSprite(nw, nh, noteRadius, color))
+      this.receptorIdleSprites.push(this.bakeReceptorSprite(nw, nh, noteRadius, color, false))
+      this.receptorActiveSprites.push(this.bakeReceptorSprite(nw, nh, noteRadius, color, true))
+      this.flareSprites.push(this.bakeFlareSprite(Math.ceil(laneW * 1.3), 44, color))
+    }
+    this.receptorMissSprite = this.bakeReceptorSprite(nw, nh, noteRadius, '#fb7185', false)
+
+    this.judgeSprites = {
+      PERFECT: this.bakeJudgeSprite('✦ PERFECT ✦', '#fde047', '#ff6eb4', 31),
+      GOOD: this.bakeJudgeSprite('GOOD', '#38bdf8', '#38bdf8', 25),
+      MISS: this.bakeJudgeSprite('MISS', '#fb7185', '#fb7185', 25),
+    }
+  }
+
+  private createOffscreen(logicalW: number, logicalH: number): {
+    box: SpriteBox
+    sctx: CanvasRenderingContext2D
+  } {
+    const c = document.createElement('canvas')
+    c.width = Math.max(1, Math.ceil(logicalW * this.dpr))
+    c.height = Math.max(1, Math.ceil(logicalH * this.dpr))
+    const sctx = c.getContext('2d')!
+    sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    return {
+      box: { canvas: c, logicalW, logicalH },
+      sctx,
+    }
+  }
+
+  private bakeNoteSprite(nw: number, nh: number, rad: number, color: string): SpriteBox {
+    const lw = nw + GLOW_PAD * 2
+    const lh = nh + GLOW_PAD * 2
+    const { box, sctx } = this.createOffscreen(lw, lh)
+    const ox = GLOW_PAD
+    const oy = GLOW_PAD
+
+    // Halo neón multicapa pre-renderizado (reemplaza shadowBlur con costo 0 en el juego)
+    const halos: [number, number][] = [
+      [7, 0.09],
+      [4.5, 0.18],
+      [2, 0.34],
+    ]
+    for (let i = 0; i < halos.length; i++) {
+      const [grow, alpha] = halos[i]
+      sctx.fillStyle = hexRgba(color, alpha)
+      traceRoundRect(sctx, ox - grow, oy - grow, nw + grow * 2, nh + grow * 2, rad + grow * 0.6)
+      sctx.fill()
+    }
+
+    // Cuerpo luminoso de la ficha
+    const grad = sctx.createLinearGradient(ox, oy, ox, oy + nh)
+    grad.addColorStop(0, '#ffffff')
+    grad.addColorStop(0.25, color)
+    grad.addColorStop(1, color)
+    sctx.fillStyle = grad
+    traceRoundRect(sctx, ox, oy, nw, nh, rad)
+    sctx.fill()
+
+    sctx.strokeStyle = 'rgba(255, 255, 255, 0.78)'
+    sctx.lineWidth = 1.2
+    sctx.stroke()
+
+    // Brillo cristalino superior
+    sctx.fillStyle = 'rgba(255, 255, 255, 0.65)'
+    traceRoundRect(sctx, ox + 4, oy + 2.5, Math.max(4, nw - 8), 4.2, 2.2)
+    sctx.fill()
+
+    return box
+  }
+
+  private bakeReceptorSprite(
+    nw: number,
+    nh: number,
+    rad: number,
+    color: string,
+    active: boolean,
+  ): SpriteBox {
+    const lw = nw + GLOW_PAD * 2
+    const lh = nh + GLOW_PAD * 2
+    const { box, sctx } = this.createOffscreen(lw, lh)
+    const ox = GLOW_PAD
+    const oy = GLOW_PAD
+
+    if (active) {
+      sctx.fillStyle = hexRgba(color, 0.18)
+      traceRoundRect(sctx, ox - 5, oy - 5, nw + 10, nh + 10, rad + 4)
+      sctx.fill()
+      sctx.fillStyle = hexRgba(color, 0.32)
+      traceRoundRect(sctx, ox - 2, oy - 2, nw + 4, nh + 4, rad + 2)
+      sctx.fill()
+    }
+
+    sctx.fillStyle = hexRgba(color, active ? 0.44 : 0.11)
+    sctx.strokeStyle = active ? 'rgba(255, 255, 255, 0.96)' : hexRgba(color, 0.56)
+    sctx.lineWidth = active ? 2.4 : 1.6
+    traceRoundRect(sctx, ox, oy, nw, nh, rad)
+    sctx.fill()
+    sctx.stroke()
+
+    return box
+  }
+
+  private bakeFlareSprite(lw: number, lh: number, color: string): SpriteBox {
+    const { box, sctx } = this.createOffscreen(lw, lh)
+    const cx = lw / 2
+    const cy = lh / 2
+    const rx = lw / 2
+    const ry = lh / 2
+
+    sctx.save()
+    sctx.translate(cx, cy)
+    sctx.scale(1, ry / rx)
+    const rg = sctx.createRadialGradient(0, 0, 1, 0, 0, rx)
+    rg.addColorStop(0, 'rgba(255, 255, 255, 0.95)')
+    rg.addColorStop(0.35, hexRgba(color, 0.7))
+    rg.addColorStop(0.75, hexRgba(color, 0.22))
+    rg.addColorStop(1, 'rgba(0, 0, 0, 0)')
+    sctx.fillStyle = rg
+    sctx.beginPath()
+    sctx.arc(0, 0, rx, 0, Math.PI * 2)
+    sctx.fill()
+    sctx.restore()
+
+    return box
+  }
+
+  private bakeJudgeSprite(
+    label: string,
+    fillHex: string,
+    glowHex: string,
+    fontSize: number,
+  ): SpriteBox {
+    const lw = 256
+    const lh = 56
+    const { box, sctx } = this.createOffscreen(lw, lh)
+    const cx = lw / 2
+    const cy = lh / 2
+
+    sctx.font = `700 ${fontSize}px "Space Grotesk", system-ui, sans-serif`
+    sctx.textAlign = 'center'
+    sctx.textBaseline = 'middle'
+
+    // Halo suave pre-horneado alrededor de las letras (sin shadowBlur en el loop)
+    sctx.lineJoin = 'round'
+    sctx.strokeStyle = hexRgba(glowHex, 0.22)
+    sctx.lineWidth = 11
+    sctx.strokeText(label, cx, cy)
+
+    sctx.strokeStyle = hexRgba(glowHex, 0.42)
+    sctx.lineWidth = 6
+    sctx.strokeText(label, cx, cy)
+
+    if (label.includes('PERFECT')) {
+      sctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'
+      sctx.lineWidth = 2.4
+      sctx.strokeText(label, cx, cy)
+    }
+
+    sctx.fillStyle = fillHex
+    sctx.fillText(label, cx, cy)
+    return box
   }
 
   /* ---------- Lógica de juicio y estado ---------- */
@@ -395,7 +783,6 @@ export class RhythmGame {
 
     if (this.combo > this.maxCombo) this.maxCombo = this.combo
 
-    // Actualizar reacción en vivo de Bocchi
     if (this.consecutiveMisses >= 3) {
       this.mood = 'glitch'
     } else if (this.combo >= 15) {
@@ -422,18 +809,34 @@ export class RhythmGame {
       progressOverride ??
       (this.song ? Math.max(0, Math.min(1, this.audio.getSongTime() / this.song.duration)) : 0)
 
-    this.cb.onHudUpdate({
-      score: this.score,
-      combo: this.combo,
-      maxCombo: this.maxCombo,
-      accuracy: this.getAccuracy(),
-      perfect: this.perfect,
-      good: this.good,
-      miss: this.miss,
-      mood: this.mood,
-      progress,
-      lastGrade: this.lastGrade,
-    })
+    const s = this.hudSnapshot
+    s.score = this.score
+    s.combo = this.combo
+    s.maxCombo = this.maxCombo
+    s.accuracy = this.getAccuracy()
+    s.perfect = this.perfect
+    s.good = this.good
+    s.miss = this.miss
+    s.mood = this.mood
+    s.progress = progress
+    s.lastGrade = this.lastGrade
+    this.cb.onHudUpdate(s)
+  }
+
+  private allocParticle(): BurstParticle {
+    if (this.activeParticles < MAX_PARTICLES) {
+      return this.particlePool[this.activeParticles++]
+    }
+    // Si llega al tope de 40, reciclar una partícula existente sin allocar memoria
+    const idx = Math.floor(Math.random() * MAX_PARTICLES)
+    return this.particlePool[idx]
+  }
+
+  private allocRing(): HitRing {
+    if (this.activeRings < MAX_RINGS) {
+      return this.ringPool[this.activeRings++]
+    }
+    return this.ringPool[0]
   }
 
   private spawnFeedback(lane: number, grade: HitGrade): void {
@@ -443,104 +846,100 @@ export class RhythmGame {
     const laneColor = LANE_COLORS[lane]
 
     if (grade === 'PERFECT') {
-      // Haz vertical intenso a todo el carril + destello fuerte en la línea de acierto
       this.lanePerfectBeam[lane] = 1
       this.hitLineFlash = 1
-      this.hitLineColor = laneColor
+      this.hitLineLane = lane
 
-      // Doble anillo expansivo luminoso
-      this.rings.push({
-        lane,
-        life: 0,
-        maxLife: 0.36,
-        color: laneColor,
-        grade,
-        scaleMax: 0.62,
-      })
-      this.rings.push({
-        lane,
-        life: 0,
-        maxLife: 0.22,
-        color: '#ffffff',
-        grade,
-        scaleMax: 0.42,
-      })
+      const r1 = this.allocRing()
+      r1.lane = lane
+      r1.life = 0
+      r1.maxLife = 0.34
+      r1.color = laneColor
+      r1.scaleMax = 0.6
+
+      const r2 = this.allocRing()
+      r2.lane = lane
+      r2.life = 0
+      r2.maxLife = 0.2
+      r2.color = '#ffffff'
+      r2.scaleMax = 0.4
     } else if (grade === 'GOOD') {
       this.laneGoodBeam[lane] = 1
-      this.hitLineFlash = Math.max(this.hitLineFlash, 0.45)
-      this.hitLineColor = laneColor
+      if (this.hitLineFlash < 0.45) {
+        this.hitLineFlash = 0.45
+        this.hitLineLane = lane
+      }
 
-      this.rings.push({
-        lane,
-        life: 0,
-        maxLife: 0.26,
-        color: laneColor,
-        grade,
-        scaleMax: 0.46,
-      })
+      const r1 = this.allocRing()
+      r1.lane = lane
+      r1.life = 0
+      r1.maxLife = 0.24
+      r1.color = laneColor
+      r1.scaleMax = 0.45
     } else {
       this.laneMissFlash[lane] = 1
     }
 
-    // Partículas luminosas
-    const count = grade === 'PERFECT' ? 24 : grade === 'GOOD' ? 10 : 5
+    // Cantidad contenida y brillante (~8 en móvil, 10 en escritorio por PERFECT; tope global 40)
+    const count =
+      grade === 'PERFECT'
+        ? this.isMobile
+          ? 8
+          : 10
+        : grade === 'GOOD'
+          ? this.isMobile
+            ? 4
+            : 6
+          : 3
+
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= MAX_PARTICLES) this.particles.shift()
+      const pt = this.allocParticle()
+      pt.life = 0
 
       if (grade === 'MISS') {
-        const angle = Math.PI * (0.2 + Math.random() * 0.6)
-        const speed = 45 + Math.random() * 65
-        this.particles.push({
-          x: cx + (Math.random() - 0.5) * laneW * 0.5,
-          y: cy,
-          vx: Math.cos(angle) * speed * (Math.random() < 0.5 ? -1 : 1),
-          vy: Math.abs(Math.sin(angle)) * speed,
-          life: 0,
-          maxLife: 0.22 + Math.random() * 0.12,
-          color: '#fb7185',
-          size: 2.2 + Math.random() * 1.5,
-          sparkle: false,
-        })
+        const angle = Math.PI * (0.22 + Math.random() * 0.56)
+        const speed = 45 + Math.random() * 60
+        pt.x = cx + (Math.random() - 0.5) * laneW * 0.45
+        pt.y = cy
+        pt.vx = Math.cos(angle) * speed * (Math.random() < 0.5 ? -1 : 1)
+        pt.vy = Math.abs(Math.sin(angle)) * speed
+        pt.maxLife = 0.2 + Math.random() * 0.1
+        pt.color = '#fb7185'
+        pt.haloColor = 'rgba(251, 113, 133, 0.25)'
+        pt.size = 2.5
+        pt.sparkle = false
         continue
       }
 
-      const angle = -Math.PI * (0.08 + Math.random() * 0.84)
-      const speed = (grade === 'PERFECT' ? 150 : 95) + Math.random() * (grade === 'PERFECT' ? 210 : 120)
-      const palettePick =
+      const angle = -Math.PI * (0.1 + Math.random() * 0.8)
+      const speed = (grade === 'PERFECT' ? 145 : 95) + Math.random() * (grade === 'PERFECT' ? 185 : 110)
+      const pick =
         grade === 'PERFECT'
-          ? i % 4 === 0
+          ? i % 3 === 0
             ? '#ffffff'
-            : i % 3 === 0
-              ? '#facc15'
+            : i % 2 === 0
+              ? '#fde047'
               : laneColor
           : i % 3 === 0
             ? '#ffffff'
             : laneColor
 
-      this.particles.push({
-        x: cx + (Math.random() - 0.5) * laneW * 0.62,
-        y: cy + (Math.random() - 0.5) * 8,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (grade === 'PERFECT' ? 45 : 22),
-        life: 0,
-        maxLife: (grade === 'PERFECT' ? 0.34 : 0.24) + Math.random() * 0.24,
-        color: palettePick,
-        size: (grade === 'PERFECT' ? 3.6 : 2.6) + Math.random() * (grade === 'PERFECT' ? 3.2 : 2),
-        sparkle: grade === 'PERFECT' && i % 3 === 0,
-      })
+      pt.x = cx + (Math.random() - 0.5) * laneW * 0.58
+      pt.y = cy + (Math.random() - 0.5) * 6
+      pt.vx = Math.cos(angle) * speed
+      pt.vy = Math.sin(angle) * speed - (grade === 'PERFECT' ? 42 : 20)
+      pt.maxLife = (grade === 'PERFECT' ? 0.32 : 0.22) + Math.random() * 0.18
+      pt.color = pick
+      pt.haloColor = hexRgba(laneColor, 0.32)
+      pt.size = (grade === 'PERFECT' ? 3.8 : 2.8) + Math.random() * 2.2
+      pt.sparkle = grade === 'PERFECT' && i % 2 === 0
     }
 
-    const judgeColor =
-      grade === 'PERFECT' ? '#fde047' : grade === 'GOOD' ? '#38bdf8' : '#fb7185'
-
-    this.floatingJudge = {
-      text: grade,
-      color: judgeColor,
-      laneColor,
-      comboSnapshot: this.combo,
-      life: 0,
-      maxLife: grade === 'PERFECT' ? 0.64 : 0.52,
-    }
+    this.floatingJudge.text = grade
+    this.floatingJudge.comboSnapshot = this.combo
+    this.floatingJudge.life = 0
+    this.floatingJudge.maxLife = grade === 'PERFECT' ? 0.6 : 0.48
+    this.hasFloatingJudge = true
   }
 
   /* ---------- Loop principal ---------- */
@@ -554,13 +953,14 @@ export class RhythmGame {
     const songTime = this.audio.getSongTime()
     const lateGoodWindow = TIMING_BY_DIFF[this.difficulty].good
 
-    // Auto-MISS para notas que pasaron la ventana completa de GOOD
-    for (let i = 0; i < this.notes.length; i++) {
+    // Auto-MISS O(1) usando el cursor firstUnjudgedIdx
+    for (let i = this.firstUnjudgedIdx; i < this.notes.length; i++) {
       const n = this.notes[i]
       if (n.judged) continue
       if (songTime - n.t > lateGoodWindow + 0.015) {
         n.judged = true
         n.hitGrade = 'MISS'
+        this.advanceUnjudgedCursor()
         this.registerJudgment(n.lane, 'MISS')
       } else if (n.t > songTime) {
         break
@@ -569,25 +969,9 @@ export class RhythmGame {
 
     this.updateEffects(dt)
     this.render(songTime)
+    this.emitHud()
 
-    // Actualizar barra de progreso suavemente
-    const progress = Math.max(0, Math.min(1, songTime / this.song.duration))
-    this.cb.onHudUpdate({
-      score: this.score,
-      combo: this.combo,
-      maxCombo: this.maxCombo,
-      accuracy: this.getAccuracy(),
-      perfect: this.perfect,
-      good: this.good,
-      miss: this.miss,
-      mood: this.mood,
-      progress,
-      lastGrade: this.lastGrade,
-    })
-
-    // Fin de canción cuando pasa la duración y todas las notas fueron juzgadas
-    const allJudged = this.notes.every((n) => n.judged)
-    if (songTime >= this.song.duration && allJudged) {
+    if (songTime >= this.song.duration && this.firstUnjudgedIdx >= this.notes.length) {
       this.finishSong()
       return
     }
@@ -598,32 +982,54 @@ export class RhythmGame {
   private updateEffects(dt: number): void {
     for (let l = 0; l < 4; l++) {
       const holdFloor = this.laneHeld[l] ? 0.65 : 0
-      this.laneFlash[l] = Math.max(holdFloor, this.laneFlash[l] - dt * 5.4)
-      this.lanePerfectBeam[l] = Math.max(0, this.lanePerfectBeam[l] - dt * 3.7) // ~270 ms de haz brillante
-      this.laneGoodBeam[l] = Math.max(0, this.laneGoodBeam[l] - dt * 4.8) // ~210 ms
-      this.laneMissFlash[l] = Math.max(0, this.laneMissFlash[l] - dt * 4.5) // ~220 ms
+      this.laneFlash[l] = Math.max(holdFloor, this.laneFlash[l] - dt * 5.6)
+      this.lanePerfectBeam[l] = Math.max(0, this.lanePerfectBeam[l] - dt * 3.8)
+      this.laneGoodBeam[l] = Math.max(0, this.laneGoodBeam[l] - dt * 5.0)
+      this.laneMissFlash[l] = Math.max(0, this.laneMissFlash[l] - dt * 4.6)
     }
 
-    this.hitLineFlash = Math.max(0, this.hitLineFlash - dt * 5.2)
+    this.hitLineFlash = Math.max(0, this.hitLineFlash - dt * 5.4)
 
-    for (let i = this.rings.length - 1; i >= 0; i--) {
-      this.rings[i].life += dt
-      if (this.rings[i].life >= this.rings[i].maxLife) this.rings.splice(i, 1)
+    // Compactación swap-with-last O(1) sin splice()
+    let rIdx = 0
+    while (rIdx < this.activeRings) {
+      const r = this.ringPool[rIdx]
+      r.life += dt
+      if (r.life >= r.maxLife) {
+        this.activeRings--
+        if (rIdx < this.activeRings) {
+          const last = this.ringPool[this.activeRings]
+          this.ringPool[this.activeRings] = r
+          this.ringPool[rIdx] = last
+        }
+      } else {
+        rIdx++
+      }
     }
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i]
+    let pIdx = 0
+    while (pIdx < this.activeParticles) {
+      const p = this.particlePool[pIdx]
       p.life += dt
-      p.x += p.vx * dt
-      p.y += p.vy * dt
-      p.vy += 430 * dt
-      if (p.life >= p.maxLife) this.particles.splice(i, 1)
+      if (p.life >= p.maxLife) {
+        this.activeParticles--
+        if (pIdx < this.activeParticles) {
+          const last = this.particlePool[this.activeParticles]
+          this.particlePool[this.activeParticles] = p
+          this.particlePool[pIdx] = last
+        }
+      } else {
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.vy += 430 * dt
+        pIdx++
+      }
     }
 
-    if (this.floatingJudge) {
+    if (this.hasFloatingJudge) {
       this.floatingJudge.life += dt
       if (this.floatingJudge.life >= this.floatingJudge.maxLife) {
-        this.floatingJudge = null
+        this.hasFloatingJudge = false
       }
     }
   }
@@ -652,357 +1058,300 @@ export class RhythmGame {
     this.cb.onFinish(result)
   }
 
-  /* ---------- Renderizado Canvas ---------- */
+  /* ---------- Renderizado Canvas ultra-rápido (cero shadowBlur / cero allocs) ---------- */
 
   private render(songTime: number): void {
-    if (!this.song) return
+    if (!this.song || !this.grads) return
     const ctx = this.ctx
+    const grads = this.grads
     const w = this.width
     const h = this.height
     const laneW = w / 4
     const hitY = this.hitY
 
-    // Fondo profundo con tinte según el estado de Bocchi
-    ctx.clearRect(0, 0, w, h)
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h)
-    if (this.mood === 'guitarhero') {
-      bgGrad.addColorStop(0, 'rgba(34, 15, 44, 0.94)')
-      bgGrad.addColorStop(1, 'rgba(13, 10, 23, 0.98)')
-    } else if (this.mood === 'glitch') {
-      bgGrad.addColorStop(0, 'rgba(38, 12, 24, 0.95)')
-      bgGrad.addColorStop(1, 'rgba(11, 10, 18, 0.98)')
-    } else {
-      bgGrad.addColorStop(0, 'rgba(14, 12, 24, 0.94)')
-      bgGrad.addColorStop(1, 'rgba(10, 9, 17, 0.98)')
-    }
-    ctx.fillStyle = bgGrad
+    ctx.globalAlpha = 1
+    ctx.fillStyle =
+      this.mood === 'guitarhero'
+        ? grads.bgGuitarhero
+        : this.mood === 'glitch'
+          ? grads.bgGlitch
+          : grads.bgShy
     ctx.fillRect(0, 0, w, h)
 
-    // Carriles base, iluminación al presionar y haces intensos de acierto
+    const pressTop = hitY - h * 0.54
+    const pressH = h - pressTop
+    const goodTop = hitY - h * 0.68
+    const goodH = h - goodTop
+    const missTop = hitY - h * 0.42
+    const missH = h - missTop
+
+    // Carriles base + haces pre-cacheados modulados solo con globalAlpha
     for (let l = 0; l < 4; l++) {
       const x = l * laneW
-      const color = LANE_COLORS[l]
 
-      // Contraste sutil entre carriles pares/impares para lectura rápida
-      ctx.fillStyle = l % 2 === 1 ? 'rgba(255, 255, 255, 0.022)' : 'rgba(255, 255, 255, 0.006)'
-      ctx.fillRect(x, 0, laneW, h)
+      if (l % 2 === 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.02)'
+        ctx.fillRect(x, 0, laneW, h)
+      }
 
-      // 1) Brillo inmediato al presionar/mantener la tecla de piano
       const press = this.laneFlash[l]
-      if (press > 0.01) {
-        const pressGrad = ctx.createLinearGradient(0, hitY - h * 0.55, 0, h)
-        pressGrad.addColorStop(0, 'rgba(0, 0, 0, 0)')
-        pressGrad.addColorStop(0.72, this.hexAlpha(color, press * 0.22))
-        pressGrad.addColorStop(1, this.hexAlpha(color, press * 0.44))
-        ctx.fillStyle = pressGrad
-        ctx.fillRect(x + 1, hitY - h * 0.55, laneW - 2, h * 0.55 + (h - hitY))
+      if (press > 0.015) {
+        ctx.globalAlpha = press
+        ctx.fillStyle = grads.pressBeam[l]
+        ctx.fillRect(x + 1, pressTop, laneW - 2, pressH)
       }
 
-      // 2) GOOD: brillo moderado en el carril
       const goodB = this.laneGoodBeam[l]
-      if (goodB > 0.01) {
-        ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
-        const gBeam = ctx.createLinearGradient(0, hitY - h * 0.68, 0, h)
-        gBeam.addColorStop(0, 'rgba(0, 0, 0, 0)')
-        gBeam.addColorStop(0.75, this.hexAlpha(color, goodB * 0.26))
-        gBeam.addColorStop(0.92, this.hexAlpha(color, goodB * 0.42))
-        gBeam.addColorStop(1, this.hexAlpha(color, goodB * 0.24))
-        ctx.fillStyle = gBeam
-        ctx.fillRect(x + 1, hitY - h * 0.68, laneW - 2, h)
-        ctx.restore()
+      if (goodB > 0.015) {
+        ctx.globalAlpha = goodB
+        ctx.fillStyle = grads.goodBeam[l]
+        ctx.fillRect(x + 1, goodTop, laneW - 2, goodH)
       }
 
-      // 3) PERFECT: haz de luz vertical brillante que alumbra TODO el carril de arriba abajo
       const perfB = this.lanePerfectBeam[l]
-      if (perfB > 0.01) {
-        ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
-
-        // Columna completa de neón
-        const pBeam = ctx.createLinearGradient(0, 0, 0, h)
-        pBeam.addColorStop(0, this.hexAlpha(color, perfB * 0.16))
-        pBeam.addColorStop(0.45, this.hexAlpha(color, perfB * 0.3))
-        pBeam.addColorStop(0.86, this.hexAlpha(color, perfB * 0.64))
-        pBeam.addColorStop(0.91, this.hexAlpha('#ffffff', perfB * 0.52))
-        pBeam.addColorStop(1, this.hexAlpha(color, perfB * 0.4))
-        ctx.fillStyle = pBeam
+      if (perfB > 0.015) {
+        ctx.globalAlpha = perfB
+        ctx.fillStyle = grads.perfectBeam[l]
         ctx.fillRect(x + 1, 0, laneW - 2, h)
 
-        // Núcleo láser central blanco-dorado dentro del carril
-        const coreW = Math.max(12, laneW * 0.38)
-        const coreX = x + (laneW - coreW) / 2
-        const coreGrad = ctx.createLinearGradient(0, 0, 0, h)
-        coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0)')
-        coreGrad.addColorStop(0.5, this.hexAlpha('#ffffff', perfB * 0.2))
-        coreGrad.addColorStop(0.88, this.hexAlpha('#ffffff', perfB * 0.55))
-        coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)')
-        ctx.fillStyle = coreGrad
-        ctx.fillRect(coreX, 0, coreW, h)
+        const coreW = Math.max(12, laneW * 0.36)
+        ctx.fillStyle = grads.perfectCore
+        ctx.fillRect(x + (laneW - coreW) * 0.5, 0, coreW, h)
 
-        // Rieles laterales encendidos del carril
-        ctx.strokeStyle = this.hexAlpha(color, perfB * 0.85)
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        ctx.moveTo(x + 1, 0)
-        ctx.lineTo(x + 1, h)
-        ctx.moveTo(x + laneW - 1, 0)
-        ctx.lineTo(x + laneW - 1, h)
-        ctx.stroke()
-
-        ctx.restore()
+        // Rieles laterales encendidos
+        ctx.fillStyle = LANE_COLORS[l]
+        ctx.fillRect(x, 0, 2, h)
+        ctx.fillRect(x + laneW - 2, 0, 2, h)
       }
 
-      // 4) MISS: parpadeo rojo/glitch sutil en el carril
       const missF = this.laneMissFlash[l]
-      if (missF > 0.01) {
+      if (missF > 0.015) {
         const flicker = Math.sin(missF * 28) > -0.2 ? 1 : 0.45
-        const mGrad = ctx.createLinearGradient(0, hitY - h * 0.42, 0, h)
-        mGrad.addColorStop(0, 'rgba(251, 113, 133, 0)')
-        mGrad.addColorStop(1, this.hexAlpha('#fb7185', missF * 0.28 * flicker))
-        ctx.fillStyle = mGrad
-        ctx.fillRect(x + 1, hitY - h * 0.42, laneW - 2, h * 0.42 + (h - hitY))
-      }
-
-      // Divisor vertical entre carriles
-      if (l > 0) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)'
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.moveTo(x, 0)
-        ctx.lineTo(x, h)
-        ctx.stroke()
+        ctx.globalAlpha = missF * flicker
+        ctx.fillStyle = grads.missBeam
+        ctx.fillRect(x + 1, missTop, laneW - 2, missH)
       }
     }
 
-    // Líneas guía de compás que caen con la música
+    ctx.globalAlpha = 1
+
+    // Divisores verticales en un solo path batch
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let l = 1; l < 4; l++) {
+      const x = l * laneW
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, h)
+    }
+    ctx.stroke()
+
+    // Líneas guía de compás en un solo path batch
     const barDuration = this.song.beat * 4
     const approach = this.song.approach
     const minBar = this.song.isCustomAudio ? 0 : 1
     const firstBar = Math.max(minBar, Math.floor((songTime - 0.3) / barDuration))
     const lastBar = Math.min(this.song.bars, Math.ceil((songTime + approach) / barDuration))
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)'
-    ctx.lineWidth = 1
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
+    ctx.beginPath()
     for (let b = firstBar; b <= lastBar; b++) {
       const bt = b * barDuration
       const y = hitY - ((bt - songTime) / approach) * hitY
       if (y >= 0 && y <= h) {
-        ctx.beginPath()
         ctx.moveTo(0, y)
         ctx.lineTo(w, y)
-        ctx.stroke()
       }
     }
-
-    // Línea de acierto luminosa abajo + destello intenso al acertar
-    ctx.save()
-    const baseGlow = this.mood === 'guitarhero' ? '#facc15' : '#ff6eb4'
-    ctx.shadowColor = this.hitLineFlash > 0.15 ? this.hitLineColor : baseGlow
-    ctx.shadowBlur = 16 + this.hitLineFlash * 26
-    ctx.strokeStyle = this.hexAlpha('#ffffff', 0.48 + this.hitLineFlash * 0.52)
-    ctx.lineWidth = 2.2 + this.hitLineFlash * 2.4
-    ctx.beginPath()
-    ctx.moveTo(0, hitY)
-    ctx.lineTo(w, hitY)
     ctx.stroke()
 
-    if (this.hitLineFlash > 0.05) {
-      ctx.globalCompositeOperation = 'lighter'
-      const flareH = 14 + this.hitLineFlash * 22
-      const lineFlare = ctx.createLinearGradient(0, hitY - flareH, 0, hitY + flareH)
-      lineFlare.addColorStop(0, 'rgba(255, 255, 255, 0)')
-      lineFlare.addColorStop(0.5, this.hexAlpha(this.hitLineColor, this.hitLineFlash * 0.48))
-      lineFlare.addColorStop(1, 'rgba(255, 255, 255, 0)')
-      ctx.fillStyle = lineFlare
-      ctx.fillRect(0, hitY - flareH, w, flareH * 2)
+    // Línea de acierto luminosa (halo barato con rectángulo semitransparente + línea central)
+    const baseGlowColor = this.mood === 'guitarhero' ? 'rgba(250, 204, 21, 0.22)' : 'rgba(255, 110, 180, 0.22)'
+    ctx.fillStyle = baseGlowColor
+    ctx.fillRect(0, hitY - 4, w, 8)
+
+    if (this.hitLineFlash > 0.03) {
+      ctx.globalAlpha = this.hitLineFlash
+      ctx.fillStyle = grads.hitLineFlare[this.hitLineLane]
+      ctx.fillRect(0, hitY - 34, w, 68)
+      ctx.globalAlpha = 1
     }
-    ctx.restore()
 
-    // Dimensiones amplias y legibles para notas y receptores
-    const notePad = Math.max(4, Math.round(laneW * 0.055))
-    const noteH = Math.max(24, Math.min(34, Math.round(h * 0.052)))
-    const noteRadius = 9
+    ctx.fillStyle = this.hitLineFlash > 0.15 ? '#ffffff' : 'rgba(255, 255, 255, 0.62)'
+    ctx.fillRect(0, hitY - 1.2, w, 2.4)
 
-    // Receptores en cada carril sobre la línea de acierto
+    // Receptores usando sprites offscreen pre-horneados
+    const notePad = this.notePad
+    const noteH = this.noteH
     for (let l = 0; l < 4; l++) {
       const missJitter =
-        this.laneMissFlash[l] > 0.05 ? Math.sin(this.laneMissFlash[l] * 40) * 3.5 * this.laneMissFlash[l] : 0
-      const x = l * laneW + notePad + missJitter
-      const rw = laneW - notePad * 2
-      const color = this.laneMissFlash[l] > 0.25 ? '#fb7185' : LANE_COLORS[l]
-      const boost = Math.max(this.laneFlash[l], this.lanePerfectBeam[l], this.laneGoodBeam[l] * 0.8)
-      const active = boost > 0.15
+        this.laneMissFlash[l] > 0.05
+          ? Math.sin(this.laneMissFlash[l] * 40) * 3.5 * this.laneMissFlash[l]
+          : 0
+      const drawX = l * laneW + notePad - GLOW_PAD + missJitter
+      const drawY = hitY - noteH * 0.5 - GLOW_PAD
 
-      ctx.save()
-      if (active) {
-        ctx.shadowColor = color
-        ctx.shadowBlur = 14 + boost * 14
+      const idleBox =
+        this.laneMissFlash[l] > 0.25 && this.receptorMissSprite
+          ? this.receptorMissSprite
+          : this.receptorIdleSprites[l]
+      ctx.drawImage(idleBox.canvas, drawX, drawY, idleBox.logicalW, idleBox.logicalH)
+
+      const boost = Math.max(
+        this.laneFlash[l],
+        this.lanePerfectBeam[l],
+        this.laneGoodBeam[l] * 0.8,
+      )
+      if (boost > 0.05) {
+        const activeBox = this.receptorActiveSprites[l]
+        ctx.globalAlpha = Math.min(1, boost)
+        ctx.drawImage(activeBox.canvas, drawX, drawY, activeBox.logicalW, activeBox.logicalH)
+        ctx.globalAlpha = 1
       }
-      ctx.fillStyle = this.hexAlpha(color, active ? 0.24 + boost * 0.26 : 0.1)
-      ctx.strokeStyle = this.hexAlpha(active ? '#ffffff' : color, active ? 0.95 : 0.52)
-      ctx.lineWidth = active ? 2.5 : 1.6
-      this.roundRect(ctx, x, hitY - noteH / 2, rw, noteH, noteRadius)
-      ctx.fill()
-      ctx.stroke()
-      ctx.restore()
     }
 
-    // Notas visibles cayendo + barra conectora para acordes dobles
-    const visibleNotes: { note: ActiveNote; y: number }[] = []
-    for (let i = 0; i < this.notes.length; i++) {
+    // Recolectar notas visibles en buffers tipados pre-asignados (0 allocaciones)
+    let visCount = 0
+    for (let i = this.firstUnjudgedIdx; i < this.notes.length; i++) {
       const n = this.notes[i]
       if (n.judged) continue
       const dt = n.t - songTime
       if (dt > approach + 0.06) break
       if (dt < -0.24) continue
-      const y = hitY - (dt / approach) * hitY
-      visibleNotes.push({ note: n, y })
-    }
-
-    for (let i = 0; i < visibleNotes.length - 1; i++) {
-      const a = visibleNotes[i]
-      const b = visibleNotes[i + 1]
-      if (Math.abs(a.note.t - b.note.t) < 0.004) {
-        const ax = a.note.lane * laneW + laneW / 2
-        const bx = b.note.lane * laneW + laneW / 2
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)'
-        ctx.lineWidth = 3
-        ctx.beginPath()
-        ctx.moveTo(ax, a.y)
-        ctx.lineTo(bx, b.y)
-        ctx.stroke()
+      if (visCount < MAX_VISIBLE_NOTES) {
+        this.visibleIdxBuf[visCount] = i
+        this.visibleYBuf[visCount] = hitY - (dt / approach) * hitY
+        visCount++
       }
     }
 
-    // Dibujar fichas/notas grandes y luminosas
-    for (let i = 0; i < visibleNotes.length; i++) {
-      const { note, y } = visibleNotes[i]
-      const x = note.lane * laneW + notePad
-      const nw = laneW - notePad * 2
-      const color = LANE_COLORS[note.lane]
-
-      ctx.save()
-      ctx.shadowColor = color
-      ctx.shadowBlur = 16
-
-      const grad = ctx.createLinearGradient(x, y - noteH / 2, x, y + noteH / 2)
-      grad.addColorStop(0, '#ffffff')
-      grad.addColorStop(0.24, color)
-      grad.addColorStop(1, color)
-
-      ctx.fillStyle = grad
-      this.roundRect(ctx, x, y - noteH / 2, nw, noteH, noteRadius)
-      ctx.fill()
-
-      // Borde exterior nítido + brillo cristalino superior
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
-      ctx.lineWidth = 1.2
+    // Barras conectoras de acordes dobles en un solo path
+    if (visCount > 1) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      for (let i = 0; i < visCount - 1; i++) {
+        const a = this.notes[this.visibleIdxBuf[i]]
+        const b = this.notes[this.visibleIdxBuf[i + 1]]
+        if (Math.abs(a.t - b.t) < 0.004) {
+          ctx.moveTo(a.lane * laneW + laneW * 0.5, this.visibleYBuf[i])
+          ctx.lineTo(b.lane * laneW + laneW * 0.5, this.visibleYBuf[i + 1])
+        }
+      }
       ctx.stroke()
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.62)'
-      this.roundRect(ctx, x + 4, y - noteH / 2 + 2.5, nw - 8, 4.5, 2.5)
-      ctx.fill()
-      ctx.restore()
     }
 
-    // Anillos y destellos de impacto (modo aditivo para que brillen de verdad)
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
+    // Dibujar notas con un simple drawImage del sprite offscreen (incluye halo neón)
+    for (let i = 0; i < visCount; i++) {
+      const note = this.notes[this.visibleIdxBuf[i]]
+      const y = this.visibleYBuf[i]
+      const sp = this.noteSprites[note.lane]
+      const drawX = note.lane * laneW + notePad - GLOW_PAD
+      const drawY = y - noteH * 0.5 - GLOW_PAD
+      ctx.drawImage(sp.canvas, drawX, drawY, sp.logicalW, sp.logicalH)
+    }
 
+    // Destellos de impacto en la línea de acierto (sprites pre-renderizados + globalAlpha)
     for (let l = 0; l < 4; l++) {
       const perfB = this.lanePerfectBeam[l]
-      if (perfB > 0.05) {
-        // Estrella / destello horizontal-vertical en el punto exacto de impacto
-        const cx = l * laneW + laneW / 2
-        const rx = laneW * 0.62 * perfB
-        const ry = 18 * perfB
-        const radial = ctx.createRadialGradient(cx, hitY, 2, cx, hitY, rx)
-        radial.addColorStop(0, this.hexAlpha('#ffffff', perfB * 0.9))
-        radial.addColorStop(0.4, this.hexAlpha(LANE_COLORS[l], perfB * 0.65))
-        radial.addColorStop(1, 'rgba(0, 0, 0, 0)')
-        ctx.fillStyle = radial
-        ctx.beginPath()
-        ctx.ellipse(cx, hitY, rx, ry, 0, 0, Math.PI * 2)
-        ctx.fill()
+      if (perfB > 0.04) {
+        const fl = this.flareSprites[l]
+        const fw = fl.logicalW * (0.65 + perfB * 0.35)
+        const fh = fl.logicalH * (0.65 + perfB * 0.35)
+        const cx = l * laneW + laneW * 0.5
+        ctx.globalAlpha = perfB
+        ctx.drawImage(fl.canvas, cx - fw * 0.5, hitY - fh * 0.5, fw, fh)
       }
     }
 
-    for (let i = 0; i < this.rings.length; i++) {
-      const r = this.rings[i]
+    // Anillos expansivos (doble trazo barato sin shadowBlur)
+    for (let i = 0; i < this.activeRings; i++) {
+      const r = this.ringPool[i]
       const p = r.life / r.maxLife
-      const cx = r.lane * laneW + laneW / 2
+      const inv = 1 - p
+      const cx = r.lane * laneW + laneW * 0.5
       const radius = laneW * (0.2 + p * r.scaleMax)
-      ctx.strokeStyle = this.hexAlpha(r.color, (1 - p) * 0.95)
-      ctx.lineWidth = (1 - p) * 4.5 + 1.2
+
+      ctx.strokeStyle = r.color
+      ctx.globalAlpha = inv * 0.26
+      ctx.lineWidth = inv * 8 + 3
       ctx.beginPath()
       ctx.arc(cx, hitY, radius, 0, Math.PI * 2)
       ctx.stroke()
+
+      ctx.globalAlpha = inv * 0.92
+      ctx.lineWidth = inv * 3 + 1.2
+      ctx.stroke()
     }
 
-    // Partículas luminosas
-    for (let i = 0; i < this.particles.length; i++) {
-      const pt = this.particles[i]
-      const alpha = Math.max(0, 1 - pt.life / pt.maxLife)
+    // Partículas rápidas (bloques/diamantes brillantes con halo barato sin shadowBlur ni lighter)
+    for (let i = 0; i < this.activeParticles; i++) {
+      const pt = this.particlePool[i]
+      const alpha = 1 - pt.life / pt.maxLife
       const r = pt.size * (0.45 + alpha * 0.65)
-      ctx.fillStyle = this.hexAlpha(pt.color, alpha)
+
+      // Halo exterior económico
+      ctx.globalAlpha = alpha * 0.38
+      ctx.fillStyle = pt.haloColor
+      const hr = r * 1.9
+      ctx.fillRect(pt.x - hr, pt.y - hr, hr * 2, hr * 2)
+
+      // Núcleo brillante
+      ctx.globalAlpha = alpha
+      ctx.fillStyle = pt.color
+      ctx.fillRect(pt.x - r * 0.85, pt.y - r * 0.85, r * 1.7, r * 1.7)
 
       if (pt.sparkle) {
-        // Destello en cruz tipo estrella para PERFECT
-        ctx.beginPath()
-        ctx.moveTo(pt.x - r * 1.6, pt.y)
-        ctx.lineTo(pt.x + r * 1.6, pt.y)
-        ctx.moveTo(pt.x, pt.y - r * 1.6)
-        ctx.lineTo(pt.x, pt.y + r * 1.6)
-        ctx.strokeStyle = this.hexAlpha(pt.color, alpha)
-        ctx.lineWidth = 1.6
-        ctx.stroke()
+        const arm = r * 2.1
+        ctx.fillRect(pt.x - arm, pt.y - 0.8, arm * 2, 1.6)
+        ctx.fillRect(pt.x - 0.8, pt.y - arm, 1.6, arm * 2)
       }
-
-      ctx.beginPath()
-      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2)
-      ctx.fill()
     }
-    ctx.restore()
 
-    // Cuenta regresiva inicial (4 pulsos de baqueta en synth, o lead-in 3-2-1 en pista real)
+    ctx.globalAlpha = 1
+
+    // Cuenta regresiva inicial (solo corre durante los primeros ~1.5–2 s)
     if (this.song.isCustomAudio && songTime < 0) {
       const countNum = Math.min(3, Math.max(1, Math.ceil(-songTime * 2)))
       const phase = (-songTime * 2) % 1
-      const scale = 1 + phase * 0.2
+      const scale = 1 + phase * 0.18
       const label = (this.song.title ?? DIFFICULTIES[this.difficulty].subtitle).slice(0, 30)
       ctx.save()
-      ctx.translate(w / 2, h * 0.36)
+      ctx.translate(w * 0.5, h * 0.36)
       ctx.scale(scale, scale)
       ctx.font = '700 46px "Space Grotesk", sans-serif'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillStyle = this.hexAlpha('#38bdf8', 0.55 + phase * 0.45)
+      ctx.globalAlpha = 0.55 + phase * 0.45
+      ctx.fillStyle = '#38bdf8'
       ctx.fillText(String(countNum), 0, 0)
+      ctx.globalAlpha = 0.78
       ctx.font = '500 12px "JetBrains Mono", monospace'
-      ctx.fillStyle = 'rgba(241, 238, 247, 0.75)'
+      ctx.fillStyle = '#f1eef7'
       ctx.fillText(`♪ ${label}`, 0, 40)
       ctx.restore()
     } else if (songTime >= 0 && songTime < this.song.countIn) {
       const beatIdx = Math.floor(songTime / this.song.beat)
       const countNum = Math.max(1, 4 - beatIdx)
       const beatPhase = (songTime % this.song.beat) / this.song.beat
-      const scale = 1 + (1 - beatPhase) * 0.22
+      const scale = 1 + (1 - beatPhase) * 0.2
       ctx.save()
-      ctx.translate(w / 2, h * 0.36)
+      ctx.translate(w * 0.5, h * 0.36)
       ctx.scale(scale, scale)
       ctx.font = '700 50px "Space Grotesk", sans-serif'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillStyle = this.hexAlpha('#ff6eb4', 1 - beatPhase * 0.45)
+      ctx.globalAlpha = 1 - beatPhase * 0.45
+      ctx.fillStyle = '#ff6eb4'
       ctx.fillText(String(countNum), 0, 0)
+      ctx.globalAlpha = 0.72
       ctx.font = '500 12px "JetBrains Mono", monospace'
-      ctx.fillStyle = 'rgba(241, 238, 247, 0.68)'
+      ctx.fillStyle = '#f1eef7'
       ctx.fillText(DIFFICULTIES[this.difficulty].subtitle.toUpperCase(), 0, 40)
       ctx.restore()
     }
 
-    // Juicio flotante con animación pop/glow en PERFECT y jitter sutil en MISS
-    if (this.floatingJudge) {
+    // Juicio flotante usando sprite offscreen pre-horneado (animación pop/glow con 0 shadowBlur)
+    if (this.hasFloatingJudge && this.judgeSprites) {
       const fj = this.floatingJudge
       const p = fj.life / fj.maxLife
       const alpha = p < 0.72 ? 1 : 1 - (p - 0.72) / 0.28
@@ -1011,76 +1360,39 @@ export class RhythmGame {
       let scale = 1
       let jitterX = 0
       if (fj.text === 'PERFECT') {
-        // Pop elástico llamativo: entra grande (1.5x) y asienta con rebote suave
-        scale = p < 0.14 ? 1.5 - (p / 0.14) * 0.42 : 1.08 - Math.min(0.08, (p - 0.14) * 0.14)
+        scale = p < 0.14 ? 1.48 - (p / 0.14) * 0.4 : 1.08 - Math.min(0.08, (p - 0.14) * 0.14)
       } else if (fj.text === 'GOOD') {
-        scale = p < 0.14 ? 1.24 - (p / 0.14) * 0.24 : 1
+        scale = p < 0.14 ? 1.22 - (p / 0.14) * 0.22 : 1
       } else {
         jitterX = Math.sin(p * 42) * 4.5 * (1 - p)
       }
 
-      ctx.save()
-      ctx.translate(w / 2 + jitterX, h * 0.4 - lift)
-      ctx.scale(scale, scale)
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
+      const sp = this.judgeSprites[fj.text]
+      const dw = sp.logicalW * scale
+      const dh = sp.logicalH * scale
+      const cx = w * 0.5 + jitterX
+      const cy = h * 0.4 - lift
 
-      const fontSize = fj.text === 'PERFECT' ? 32 : 26
-      ctx.font = `700 ${fontSize}px "Space Grotesk", sans-serif`
-      ctx.shadowColor = fj.text === 'PERFECT' ? fj.laneColor : fj.color
-      ctx.shadowBlur = fj.text === 'PERFECT' ? 28 : 14
-
-      if (fj.text === 'PERFECT') {
-        // Contorno luminoso + relleno dorado brillante
-        ctx.strokeStyle = this.hexAlpha('#ffffff', alpha * 0.85)
-        ctx.lineWidth = 2.5
-        ctx.strokeText('✦ PERFECT ✦', 0, 0)
-        ctx.fillStyle = this.hexAlpha(fj.color, alpha)
-        ctx.fillText('✦ PERFECT ✦', 0, 0)
-      } else {
-        ctx.fillStyle = this.hexAlpha(fj.color, alpha)
-        ctx.fillText(fj.text, 0, 0)
-      }
+      ctx.globalAlpha = alpha
+      ctx.drawImage(sp.canvas, cx - dw * 0.5, cy - dh * 0.5, dw, dh)
 
       if (fj.comboSnapshot >= 2) {
-        ctx.shadowColor = fj.laneColor
-        ctx.shadowBlur = fj.text === 'PERFECT' ? 12 : 0
         ctx.font = '700 15px "JetBrains Mono", monospace'
-        ctx.fillStyle = this.hexAlpha('#ffffff', alpha * 0.94)
-        ctx.fillText(`${fj.comboSnapshot} COMBO`, 0, 27)
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillStyle = '#ffffff'
+        ctx.fillText(`${fj.comboSnapshot} COMBO`, cx, cy + 26)
       }
-      ctx.restore()
+      ctx.globalAlpha = 1
     }
 
     // Barras de glitch sutiles cuando Bocchi se derrite (3+ fallos seguidos)
     if (this.mood === 'glitch') {
-      const slices = 3
-      for (let s = 0; s < slices; s++) {
+      for (let s = 0; s < 3; s++) {
         const gy = ((Math.sin(songTime * 19 + s * 2.3) + 1) * 0.5) * h
         ctx.fillStyle = s % 2 === 0 ? 'rgba(255, 110, 180, 0.08)' : 'rgba(56, 189, 248, 0.08)'
         ctx.fillRect(0, gy, w, 4 + s * 2)
       }
     }
-  }
-
-  private roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-    const rad = Math.min(r, w / 2, h / 2)
-    ctx.beginPath()
-    ctx.moveTo(x + rad, y)
-    ctx.arcTo(x + w, y, x + w, y + h, rad)
-    ctx.arcTo(x + w, y + h, x, y + h, rad)
-    ctx.arcTo(x, y + h, x, y, rad)
-    ctx.arcTo(x, y, x + w, y, rad)
-    ctx.closePath()
-  }
-
-  private hexAlpha(hex: string, alpha: number): string {
-    const a = Math.max(0, Math.min(1, alpha))
-    const clean = hex.replace('#', '')
-    const num = Number.parseInt(clean, 16)
-    const r = (num >> 16) & 255
-    const g = (num >> 8) & 255
-    const b = num & 255
-    return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`
   }
 }

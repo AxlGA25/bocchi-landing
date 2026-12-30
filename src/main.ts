@@ -119,6 +119,7 @@ function initMotions(): void {
   items[0].classList.add('is-on')
   if (reduced) return
   window.setInterval(() => {
+    if (document.documentElement.classList.contains('is-game-open')) return
     items[i].classList.remove('is-on')
     i = (i + 1) % items.length
     items[i].classList.add('is-on')
@@ -138,6 +139,7 @@ function initRms(): void {
   const THRESHOLD = 0.45
   let t = 0
   const tick = () => {
+    if (document.documentElement.classList.contains('is-game-open')) return
     t += 1
     // cada ~4 s simula decir "Oye, Bocchi" (pico por encima del umbral)
     const speaking = t % 22 > 15

@@ -386,14 +386,55 @@ export function initKessokuJam(): void {
     })
   })
 
-  /* ---------- HUD en vivo ---------- */
-  const updateHud = (snap: GameSnapshot) => {
-    if (scoreEl) scoreEl.textContent = snap.score.toLocaleString('es-MX')
-    if (comboEl) comboEl.textContent = String(snap.combo)
-    if (accEl) accEl.textContent = `${snap.accuracy.toFixed(1)}%`
-    if (progressEl) progressEl.style.transform = `scaleX(${snap.progress.toFixed(4)})`
+  /* ---------- HUD en vivo (cero mutaciones DOM innecesarias por frame) ---------- */
+  let prevScore = -1
+  let prevCombo = -1
+  let prevAccTenths = -1
+  let prevProgStep = -1
+  const padPressed = [false, false, false, false]
+  const padHitParity = [0, 0, 0, 0]
 
-    if (snap.mood !== currentMood || (moodChip && moodChip.dataset.mood !== snap.mood)) {
+  const formatScoreFast = (n: number): string => {
+    const s = String(Math.trunc(n))
+    if (s.length <= 3) return s
+    let out = ''
+    let rem = s.length % 3
+    if (rem > 0) out = s.slice(0, rem)
+    for (let i = rem; i < s.length; i += 3) {
+      out += (out ? ',' : '') + s.slice(i, i + 3)
+    }
+    return out
+  }
+
+  const resetHudCache = () => {
+    prevScore = -1
+    prevCombo = -1
+    prevAccTenths = -1
+    prevProgStep = -1
+  }
+
+  const updateHud = (snap: GameSnapshot) => {
+    if (snap.score !== prevScore) {
+      prevScore = snap.score
+      if (scoreEl) scoreEl.textContent = formatScoreFast(snap.score)
+    }
+    if (snap.combo !== prevCombo) {
+      prevCombo = snap.combo
+      if (comboEl) comboEl.textContent = String(snap.combo)
+    }
+    const accTenths = Math.round(snap.accuracy * 10)
+    if (accTenths !== prevAccTenths) {
+      prevAccTenths = accTenths
+      if (accEl) accEl.textContent = `${(accTenths / 10).toFixed(1)}%`
+    }
+    // Cuantizar barra de progreso a 250 pasos (evita recalcular estilo 60 veces/s)
+    const progStep = Math.round(snap.progress * 250)
+    if (progStep !== prevProgStep) {
+      prevProgStep = progStep
+      if (progressEl) progressEl.style.transform = `scaleX(${(progStep / 250).toFixed(4)})`
+    }
+
+    if (snap.mood !== currentMood) {
       currentMood = snap.mood
       const copy = MOOD_COPY[snap.mood]
       if (moodChip) moodChip.dataset.mood = snap.mood
@@ -403,6 +444,8 @@ export function initKessokuJam(): void {
   }
 
   const setPadVisual = (lane: number, active: boolean) => {
+    if (padPressed[lane] === active) return
+    padPressed[lane] = active
     const pad = padBtns[lane]
     if (pad) pad.classList.toggle('is-pressed', active)
   }
@@ -411,13 +454,12 @@ export function initKessokuJam(): void {
     const pad = padBtns[lane]
     if (!pad) return
     window.clearTimeout(padHitTimers[lane])
-    delete pad.dataset.hit
-    // Forzar reflow mínimo para reiniciar la animación si hay notas rápidas seguidas
-    void pad.offsetWidth
-    pad.dataset.hit = grade.toLowerCase()
+    padHitParity[lane] ^= 1
+    const suffix = padHitParity[lane] ? 'b' : 'a'
+    pad.dataset.hit = `${grade.toLowerCase()}-${suffix}`
     padHitTimers[lane] = window.setTimeout(() => {
       delete pad.dataset.hit
-    }, 260)
+    }, 250)
   }
 
   const clearAllPads = () => {
@@ -576,6 +618,7 @@ export function initKessokuJam(): void {
     activeTouches.clear()
     activePointers.clear()
     clearAllPads()
+    resetHudCache()
 
     currentMood = 'shy'
     if (moodChip) moodChip.dataset.mood = 'shy'

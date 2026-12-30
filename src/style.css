@@ -854,13 +854,25 @@ h1, h2, h3 {
 .jam-launch__record strong { font-size: 1.15rem; color: var(--yellow); }
 .jam-launch__btn { flex: 1 1 150px; }
 
-/* Bloqueo de scroll de fondo cuando el juego está abierto */
+/* Bloqueo de scroll y suspensión de pintura/animaciones del fondo mientras el juego corre */
 html.is-game-open,
 body.is-game-open {
   overflow: hidden !important;
   overscroll-behavior: none;
 }
+body.is-game-open main,
+body.is-game-open .nav,
+body.is-game-open .footer,
+body.is-game-open .bg-aura,
+body.is-game-open .bg-noise {
+  visibility: hidden !important;
+}
+body.is-game-open main *,
+body.is-game-open .nav * {
+  animation-play-state: paused !important;
+}
 
+/* Modal sin backdrop-filter: blur() para no penalizar el compositor sobre el Canvas a 60 FPS */
 .kmodal {
   position: fixed;
   inset: 0;
@@ -869,15 +881,18 @@ body.is-game-open {
   height: 100vh;
   height: 100dvh;
   background:
-    radial-gradient(65vmax 50vmax at 50% 0%, rgb(255 110 180 / 0.16), transparent 65%),
-    rgb(9 8 15 / 0.96);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+    radial-gradient(65vmax 50vmax at 50% 0%, rgba(255, 110, 180, 0.14), transparent 65%),
+    #09080f;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   display: flex;
   justify-content: center;
+}
+.kmodal,
+.kmodal * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 .kmodal[hidden],
 .koverlay[hidden],
@@ -916,9 +931,9 @@ body.is-game-open {
   flex: 1;
   padding: 0.24rem 0.6rem 0.24rem 0.32rem;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.05);
+  background: rgba(24, 21, 36, 0.92);
   border: 1px solid var(--glass-border);
-  transition: border-color 0.3s, background 0.3s, box-shadow 0.3s;
+  transition: border-color 0.25s, background 0.25s;
 }
 .kmood__avatar {
   width: 28px;
@@ -948,16 +963,15 @@ body.is-game-open {
   text-overflow: ellipsis;
 }
 .kmood[data-mood="guitarhero"] {
-  background: rgb(250 204 21 / 0.13);
-  border-color: rgb(250 204 21 / 0.6);
-  box-shadow: 0 0 22px -6px rgb(250 204 21 / 0.55);
+  background: rgba(54, 42, 14, 0.92);
+  border-color: rgba(250, 204, 21, 0.6);
 }
 .kmood[data-mood="guitarhero"] .kmood__badge { color: var(--yellow); }
 .kmood[data-mood="guitarhero"] .kmood__avatar { border-color: var(--yellow); }
 
 .kmood[data-mood="glitch"] {
-  background: rgb(251 113 133 / 0.14);
-  border-color: rgb(251 113 133 / 0.55);
+  background: rgba(52, 18, 28, 0.92);
+  border-color: rgba(251, 113, 133, 0.58);
   animation: kglitch 0.35s steps(2) infinite;
 }
 .kmood[data-mood="glitch"] .kmood__badge {
@@ -965,9 +979,9 @@ body.is-game-open {
   text-shadow: 1px 0 var(--sky), -1px 0 var(--pink);
 }
 @keyframes kglitch {
-  0%, 100% { transform: translate(0, 0); }
-  33% { transform: translate(-1px, 1px); }
-  66% { transform: translate(1px, -1px); }
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  33% { transform: translate3d(-1px, 1px, 0); }
+  66% { transform: translate3d(1px, -1px, 0); }
 }
 
 .kmodal__controls {
@@ -984,14 +998,13 @@ body.is-game-open {
   min-height: 33px;
   padding: 0 0.58rem;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.055);
+  background: rgba(28, 24, 42, 0.92);
   border: 1px solid var(--glass-border);
   font-size: 0.7rem;
   color: var(--text);
-  transition: background 0.2s, border-color 0.2s;
 }
-.kctrl:hover { background: rgb(255 255 255 / 0.11); }
-.kctrl.is-muted { color: var(--faint); border-color: rgb(255 255 255 / 0.05); }
+.kctrl:hover { background: rgba(42, 37, 62, 0.95); }
+.kctrl.is-muted { color: var(--faint); border-color: rgba(255, 255, 255, 0.05); }
 .kctrl--close { width: 33px; padding: 0; font-size: 0.85rem; }
 
 @media (max-width: 440px) {
@@ -1007,7 +1020,7 @@ body.is-game-open {
   gap: 0.5rem;
   padding: 0.26rem 0.6rem;
   border-radius: 10px;
-  background: rgb(255 255 255 / 0.04);
+  background: rgba(22, 19, 34, 0.92);
   border: 1px solid var(--glass-border);
   min-width: 0;
 }
@@ -1053,7 +1066,7 @@ body.is-game-open {
 
 .kprogress {
   height: 3.5px;
-  background: rgb(255 255 255 / 0.08);
+  background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
   flex: none;
 }
@@ -1063,6 +1076,7 @@ body.is-game-open {
   background: linear-gradient(90deg, var(--pink), var(--sky), var(--yellow));
   transform-origin: left center;
   transform: scaleX(0);
+  will-change: transform;
 }
 
 .kstage {
@@ -1079,7 +1093,7 @@ body.is-game-open {
   touch-action: none;
 }
 
-/* Teclas inferiores tipo piano luminoso: amplias, cómodas y sin zonas muertas */
+/* Teclas inferiores tipo piano luminoso aceleradas 100 % por GPU (solo transform y opacity) */
 .kpads {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1088,7 +1102,7 @@ body.is-game-open {
   height: clamp(114px, 17.5dvh, 148px);
   flex: none;
   background: #07060d;
-  border-top: 1px solid rgb(255 255 255 / 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   touch-action: none;
 }
 .kpad {
@@ -1097,137 +1111,134 @@ body.is-game-open {
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--lc) 14%, rgb(28 25 42)) 0%,
+      color-mix(in srgb, var(--lc) 16%, rgb(28 25 42)) 0%,
       rgb(18 16 29) 55%,
       rgb(13 11 22) 100%
     );
   border: 1.5px solid color-mix(in srgb, var(--lc) 46%, transparent);
-  border-bottom-width: 4px;
-  border-bottom-color: color-mix(in srgb, var(--lc) 62%, #05040a);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.14),
-    0 6px 16px -6px rgb(0 0 0 / 0.8);
+  border-bottom: 4px solid color-mix(in srgb, var(--lc) 62%, #05040a);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
   padding: 0.45rem 0.25rem 0.7rem;
   overflow: hidden;
+  contain: layout paint;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.11s ease-out, background 0.13s ease-out, box-shadow 0.13s ease-out, border-color 0.13s ease-out;
+  will-change: transform;
+  transition: transform 0.1s ease-out;
+}
+.kpad__glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  background:
+    radial-gradient(
+      115% 88% at 50% 0%,
+      #ffffff 0%,
+      color-mix(in srgb, var(--lc) 82%, #ffffff 18%) 34%,
+      color-mix(in srgb, var(--lc) 38%, rgb(18 15 30)) 82%
+    );
+  border: 1.5px solid #ffffff;
+  transition: opacity 0.12s ease-out;
 }
 .kpad__bar {
+  position: relative;
+  z-index: 1;
   width: 72%;
   height: 5px;
   border-radius: 999px;
   background: var(--lc);
-  box-shadow: 0 0 12px var(--lc);
-  transition: width 0.08s ease, box-shadow 0.08s ease, background 0.08s ease;
+  will-change: transform;
+  transition: transform 0.08s ease-out;
 }
 .kpad__cap {
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
   min-width: 42px;
   height: 42px;
   padding: 0 0.55rem;
   border-radius: 11px;
-  background: rgb(255 255 255 / 0.055);
-  border: 1px solid color-mix(in srgb, var(--lc) 40%, rgb(255 255 255 / 0.12));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
-  transition: background 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid color-mix(in srgb, var(--lc) 42%, rgba(255, 255, 255, 0.14));
+  will-change: transform;
+  transition: transform 0.08s ease-out;
 }
 .kpad__key {
   font-size: 1.2rem;
   font-weight: 700;
   color: var(--text);
-  text-shadow: 0 0 10px color-mix(in srgb, var(--lc) 55%, transparent);
 }
 
-/* Respuesta instantánea (0 ms transición al presionar) que ilumina toda la tecla de piano */
+/* Respuesta instantánea (0 ms) cambiando únicamente transform y opacity (cero layout/paint) */
 .kpad.is-pressed,
 .kpad:active {
   transition: none;
-  transform: translateY(2px);
-  border-bottom-width: 2px;
-  background:
-    radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--lc) 72%, #ffffff 28%), color-mix(in srgb, var(--lc) 34%, rgb(18 15 30)) 72%);
-  border-color: #ffffff;
-  box-shadow:
-    0 0 32px -2px color-mix(in srgb, var(--lc) 90%, transparent),
-    inset 0 0 22px color-mix(in srgb, var(--lc) 75%, #ffffff 25%);
+  transform: translate3d(0, 2px, 0) scale(0.985);
+}
+.kpad.is-pressed .kpad__glow,
+.kpad:active .kpad__glow {
+  transition: none;
+  opacity: 0.92;
 }
 .kpad.is-pressed .kpad__bar,
 .kpad:active .kpad__bar {
-  width: 88%;
-  background: #ffffff;
-  box-shadow: 0 0 18px #ffffff, 0 0 28px var(--lc);
+  transition: none;
+  transform: scaleX(1.2) scaleY(1.15);
 }
 .kpad.is-pressed .kpad__cap,
 .kpad:active .kpad__cap {
-  background: rgb(255 255 255 / 0.24);
-  border-color: #ffffff;
-  box-shadow: 0 0 18px var(--lc);
-  transform: scale(1.06);
+  transition: none;
+  transform: scale(1.07);
 }
 .kpad.is-pressed .kpad__key,
 .kpad:active .kpad__key {
   color: #ffffff;
-  text-shadow: 0 0 12px #ffffff;
 }
 
-/* Destellos adicionales en la tecla al juzgar PERFECT / GOOD / MISS */
-.kpad[data-hit="perfect"] {
-  animation: kpad-perfect 0.26s var(--ease);
-}
-.kpad[data-hit="good"] {
-  animation: kpad-good 0.2s var(--ease);
-}
-.kpad[data-hit="miss"] {
-  animation: kpad-miss 0.22s ease-out;
-}
-@keyframes kpad-perfect {
-  0% {
-    background: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--lc) 78%, #fde047));
-    border-color: #ffffff;
-    box-shadow: 0 0 42px var(--lc), 0 0 18px #fde047, inset 0 0 26px #ffffff;
-  }
-  100% {
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 6px 16px -6px rgb(0 0 0 / 0.8);
-  }
-}
-@keyframes kpad-good {
-  0% {
-    box-shadow: 0 0 26px color-mix(in srgb, var(--lc) 75%, transparent), inset 0 0 14px color-mix(in srgb, var(--lc) 50%, transparent);
-    border-color: var(--lc);
-  }
-}
-@keyframes kpad-miss {
-  0%, 45% {
-    border-color: #fb7185;
-    background: linear-gradient(180deg, rgb(251 113 133 / 0.28), rgb(22 12 20));
-  }
-}
+/* Flash de acierto por GPU (alterna sufijos -a / -b sin forzar offsetWidth reflow) */
+.kpad[data-hit="perfect-a"] .kpad__glow { animation: kpad-flash-a 0.24s ease-out; }
+.kpad[data-hit="perfect-b"] .kpad__glow { animation: kpad-flash-b 0.24s ease-out; }
+.kpad[data-hit="good-a"] .kpad__glow { animation: kpad-good-a 0.18s ease-out; }
+.kpad[data-hit="good-b"] .kpad__glow { animation: kpad-good-b 0.18s ease-out; }
+.kpad[data-hit="miss-a"] { animation: kpad-miss-a 0.18s ease-out; }
+.kpad[data-hit="miss-b"] { animation: kpad-miss-b 0.18s ease-out; }
+
+@keyframes kpad-flash-a { 0% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes kpad-flash-b { 0% { opacity: 0.99; } 100% { opacity: 0; } }
+@keyframes kpad-good-a { 0% { opacity: 0.62; } 100% { opacity: 0; } }
+@keyframes kpad-good-b { 0% { opacity: 0.61; } 100% { opacity: 0; } }
+@keyframes kpad-miss-a { 0%, 100% { transform: translate3d(0, 0, 0); } 35% { transform: translate3d(-2px, 0, 0); } 70% { transform: translate3d(2px, 0, 0); } }
+@keyframes kpad-miss-b { 0%, 100% { transform: translate3d(0, 0, 0); } 35% { transform: translate3d(2px, 0, 0); } 70% { transform: translate3d(-2px, 0, 0); } }
 
 .koverlay {
   position: absolute;
   inset: 0;
   z-index: 10;
-  background: rgb(9 8 15 / 0.82);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(9, 8, 15, 0.92);
   display: grid;
   place-items: center;
   padding: 1rem;
   overflow-y: auto;
 }
-.kdialog {
+.kmodal .kdialog {
   width: min(390px, 100%);
   border-radius: var(--radius-lg);
   padding: 1.4rem;
   display: grid;
   gap: 0.85rem;
   text-align: center;
+  background: rgba(20, 17, 32, 0.97);
+  border: 1px solid var(--glass-hi);
+}
+.kmodal .btn--ghost {
+  background: rgba(255, 255, 255, 0.06);
 }
 .kdialog h3 { font-size: 1.45rem; }
 .kdialog p { margin: 0; color: var(--muted); font-size: 0.9rem; }

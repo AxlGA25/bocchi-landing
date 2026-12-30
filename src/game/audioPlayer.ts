@@ -4,7 +4,7 @@
  * Pausa, Reanudar, Mute, Reintentar sin desfase y efectos de impacto ligeros.
  */
 
-import { triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
+import { clearActiveSfx, triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
 import type { HitGrade } from './synthAudio.ts'
 
 export class AudioPlayer {
@@ -139,6 +139,7 @@ export class AudioPlayer {
   stop(): void {
     this.playing = false
     this.paused = false
+    clearActiveSfx()
     this.stopSourceOnly()
   }
 
@@ -183,6 +184,15 @@ export class AudioPlayer {
     const src = this.ctx.createBufferSource()
     src.buffer = buffer
     src.connect(this.trackGain)
+    src.onended = () => {
+      src.onended = null
+      try {
+        src.disconnect()
+      } catch {
+        // ignore
+      }
+      if (this.sourceNode === src) this.sourceNode = null
+    }
     src.start(when, Math.max(0, offset))
     this.sourceNode = src
   }

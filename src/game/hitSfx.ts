@@ -1,15 +1,75 @@
 /**
- * Kessoku Jam — Efectos de sonido (SFX) procedurales de cero latencia en Web Audio API.
- * Compartidos entre el sintetizador (SynthAudio) y el reproductor MP3/OGG (AudioPlayer):
- * - PERFECT: campanita/acorde cristalino brillante con ataque nítido (estilo osu! / Piano Tiles).
- * - GOOD: toque limpio, suave y discreto.
- * - MISS: golpe grave apagado y sutil (nunca estridente ni molesto).
- * - TAP: clic táctil ultraligero al pulsar una tecla en vacío.
+ * Kessoku Jam — Efectos de sonido (SFX) procedurales ligeros en Web Audio API.
+ * Optimizados para cero fugas de memoria/CPU en canciones largas y ráfagas rápidas:
+ * - Polifonía máxima limitada (MAX_ACTIVE_SFX = 6 voces simultáneas).
+ * - Desconexión estricta de todos los nodos (Oscillator, Filter, Gain) en `onended`.
+ * - Menos nodos por golpe (2 osciladores compartiendo envolvente en PERFECT).
  */
 
 import type { HitGrade } from './synthAudio.ts'
 
 const LANE_HIT_FREQS = [587.33, 659.25, 739.99, 880.0] // D5, E5, F#5, A5
+const MAX_ACTIVE_SFX = 6
+
+interface ActiveVoice {
+  disposed: boolean
+  dispose: () => void
+}
+
+const activeVoices: ActiveVoice[] = []
+const lastTapTime = [-1, -1, -1, -1]
+
+function registerVoice(
+  primarySource: AudioScheduledSourceNode,
+  sources: AudioScheduledSourceNode[],
+  nodes: AudioNode[],
+): void {
+  // Si se supera el límite de polifonía, cortar y desconectar la voz más antigua
+  while (activeVoices.length >= MAX_ACTIVE_SFX) {
+    const oldest = activeVoices.shift()
+    oldest?.dispose()
+  }
+
+  const voice: ActiveVoice = {
+    disposed: false,
+    dispose: () => {
+      if (voice.disposed) return
+      voice.disposed = true
+      const idx = activeVoices.indexOf(voice)
+      if (idx !== -1) activeVoices.splice(idx, 1)
+
+      for (let i = 0; i < sources.length; i++) {
+        try {
+          sources[i].onended = null
+          sources[i].stop()
+        } catch {
+          // ya detenido
+        }
+        try {
+          sources[i].disconnect()
+        } catch {
+          // ya desconectado
+        }
+      }
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i].disconnect()
+        } catch {
+          // ya desconectado
+        }
+      }
+    },
+  }
+
+  activeVoices.push(voice)
+  primarySource.onended = voice.dispose
+}
+
+export function clearActiveSfx(): void {
+  while (activeVoices.length > 0) {
+    activeVoices.pop()?.dispose()
+  }
+}
 
 export function triggerHitSfx(
   ctx: AudioContext,
@@ -22,75 +82,67 @@ export function triggerHitSfx(
   const base = LANE_HIT_FREQS[lane] ?? 659.25
 
   if (grade === 'PERFECT') {
-    // 1. Ataque percusivo nítido (definición rítmica instantánea tipo hit-sound)
-    const snap = ctx.createOscillator()
-    const snapGain = ctx.createGain()
-    snap.type = 'sine'
-    snap.frequency.setValueAtTime(2800, now)
-    snap.frequency.exponentialRampToValueAtTime(880, now + 0.018)
-    snapGain.gain.setValueAtTime(0.14 * gainScale, now)
-    snapGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.022)
-    snap.connect(snapGain).connect(dest)
-    snap.start(now)
-    snap.stop(now + 0.025)
+    // Campanita cristalina eficiente: fundamental + quinta brillante compartiendo un único GainNode
+    const env = ctx.createGain()
+    env.gain.setValueAtTime(0.001, now)
+    env.gain.linearRampToValueAtTime(0.23 * gainScale, now + 0.0025)
+    env.gain.exponentialRampToValueAtTime(0.0008, now + 0.145)
+    env.connect(dest)
 
-    // 2. Cuerpo de campanita cristalina (octava brillante del carril)
     const bell = ctx.createOscillator()
-    const bellGain = ctx.createGain()
     bell.type = 'triangle'
-    bell.frequency.setValueAtTime(base * 2, now)
-    bellGain.gain.setValueAtTime(0.001, now)
-    bellGain.gain.linearRampToValueAtTime(0.22 * gainScale, now + 0.0025)
-    bellGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.16)
-    bell.connect(bellGain).connect(dest)
-    bell.start(now)
-    bell.stop(now + 0.165)
+    // Pequeño barrido inicial de 8 ms que aporta el ataque percusivo sin crear un 3er oscilador
+    bell.frequency.setValueAtTime(base * 2.55, now)
+    bell.frequency.exponentialRampToValueAtTime(base * 2, now + 0.01)
+    bell.connect(env)
 
-    // 3. Armónico superior cristalino (quinta brillante = destello sonoro satisfactorio)
     const shimmer = ctx.createOscillator()
     const shimmerGain = ctx.createGain()
     shimmer.type = 'sine'
     shimmer.frequency.setValueAtTime(base * 3, now)
-    shimmerGain.gain.setValueAtTime(0.001, now)
-    shimmerGain.gain.linearRampToValueAtTime(0.115 * gainScale, now + 0.003)
-    shimmerGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.125)
-    shimmer.connect(shimmerGain).connect(dest)
+    shimmerGain.gain.value = 0.48
+    shimmer.connect(shimmerGain).connect(env)
+
+    bell.start(now)
     shimmer.start(now)
-    shimmer.stop(now + 0.13)
+    shimmer.stop(now + 0.115)
+    bell.stop(now + 0.15)
+
+    registerVoice(bell, [bell, shimmer], [shimmerGain, env])
     return
   }
 
   if (grade === 'GOOD') {
-    // Toque suave, limpio y discreto (sin el brillo armónico de PERFECT)
     const osc = ctx.createOscillator()
     const g = ctx.createGain()
     osc.type = 'sine'
     osc.frequency.setValueAtTime(base * 1.45, now)
-    osc.frequency.exponentialRampToValueAtTime(base, now + 0.028)
+    osc.frequency.exponentialRampToValueAtTime(base, now + 0.026)
     g.gain.setValueAtTime(0.001, now)
     g.gain.linearRampToValueAtTime(0.145 * gainScale, now + 0.003)
-    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.085)
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.08)
     osc.connect(g).connect(dest)
     osc.start(now)
-    osc.stop(now + 0.09)
+    osc.stop(now + 0.085)
+
+    registerVoice(osc, [osc], [g])
     return
   }
 
-  // MISS: sonido grave, apagado (filtro paso-bajo) y sutil para no resultar molesto
+  // MISS: golpe grave apagado y ligero
   const thud = ctx.createOscillator()
-  const lp = ctx.createBiquadFilter()
   const g = ctx.createGain()
-  thud.type = 'triangle'
-  thud.frequency.setValueAtTime(138, now)
-  thud.frequency.exponentialRampToValueAtTime(74, now + 0.09)
-  lp.type = 'lowpass'
-  lp.frequency.setValueAtTime(250, now)
+  thud.type = 'sine'
+  thud.frequency.setValueAtTime(132, now)
+  thud.frequency.exponentialRampToValueAtTime(70, now + 0.085)
   g.gain.setValueAtTime(0.001, now)
-  g.gain.linearRampToValueAtTime(0.13 * gainScale, now + 0.004)
-  g.gain.exponentialRampToValueAtTime(0.0008, now + 0.095)
-  thud.connect(lp).connect(g).connect(dest)
+  g.gain.linearRampToValueAtTime(0.125 * gainScale, now + 0.004)
+  g.gain.exponentialRampToValueAtTime(0.0008, now + 0.09)
+  thud.connect(g).connect(dest)
   thud.start(now)
-  thud.stop(now + 0.1)
+  thud.stop(now + 0.095)
+
+  registerVoice(thud, [thud], [g])
 }
 
 export function triggerTapSfx(
@@ -100,15 +152,22 @@ export function triggerTapSfx(
   gainScale = 1,
 ): void {
   const now = ctx.currentTime
+  if (lane >= 0 && lane < 4) {
+    if (now - lastTapTime[lane] < 0.022) return
+    lastTapTime[lane] = now
+  }
+
   const base = LANE_HIT_FREQS[lane] ?? 659.25
   const osc = ctx.createOscillator()
   const g = ctx.createGain()
   osc.type = 'sine'
-  osc.frequency.setValueAtTime(base * 0.9, now)
-  osc.frequency.exponentialRampToValueAtTime(base * 0.55, now + 0.02)
-  g.gain.setValueAtTime(0.055 * gainScale, now)
-  g.gain.exponentialRampToValueAtTime(0.0008, now + 0.024)
+  osc.frequency.setValueAtTime(base * 0.88, now)
+  osc.frequency.exponentialRampToValueAtTime(base * 0.55, now + 0.018)
+  g.gain.setValueAtTime(0.05 * gainScale, now)
+  g.gain.exponentialRampToValueAtTime(0.0008, now + 0.022)
   osc.connect(g).connect(dest)
   osc.start(now)
-  osc.stop(now + 0.026)
+  osc.stop(now + 0.024)
+
+  registerVoice(osc, [osc], [g])
 }

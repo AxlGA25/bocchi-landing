@@ -5,15 +5,34 @@
  */
 
 import type { EventKind, MusicEvent, Song } from './charts.ts'
-import { triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
+import { clearActiveSfx, triggerHitSfx, triggerTapSfx } from './hitSfx.ts'
 
 export type HitGrade = 'PERFECT' | 'GOOD' | 'MISS'
+
+function disconnectOnEnd(source: AudioScheduledSourceNode, ...nodes: AudioNode[]): void {
+  source.onended = () => {
+    source.onended = null
+    try {
+      source.disconnect()
+    } catch {
+      // ignore
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      try {
+        nodes[i].disconnect()
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
 
 export class SynthAudio {
   private ctx: AudioContext | null = null
   private masterGain: GainNode | null = null
   private musicBus: GainNode | null = null
   private sfxBus: GainNode | null = null
+  private compNode: DynamicsCompressorNode | null = null
   private noiseBuffer: AudioBuffer | null = null
   private driveCurve: Float32Array<ArrayBuffer> | null = null
 
@@ -46,6 +65,7 @@ export class SynthAudio {
       comp.ratio.value = 6
       comp.attack.value = 0.003
       comp.release.value = 0.16
+      this.compNode = comp
 
       this.masterGain = this.ctx.createGain()
       this.masterGain.gain.value = this.muted ? 0 : 0.85
@@ -125,9 +145,10 @@ export class SynthAudio {
     window.clearInterval(this.schedulerId)
     this.schedulerId = 0
     this.song = null
+    clearActiveSfx()
 
-    // Reiniciar bus de música para cortar colas de reverb/acordes al instante al cerrar o reiniciar
-    if (this.ctx && this.musicBus && this.masterGain) {
+    // Reiniciar únicamente musicBus reutilizando el compresor existente (sin fugas de compresores)
+    if (this.ctx && this.musicBus && this.compNode) {
       try {
         const now = this.ctx.currentTime
         this.musicBus.gain.cancelScheduledValues(now)
@@ -136,25 +157,9 @@ export class SynthAudio {
       } catch {
         // ignore
       }
-      // Recrear bus limpio conectado a la cadena existente
-      const comp = this.ctx.createDynamicsCompressor()
-      comp.threshold.value = -14
-      comp.knee.value = 18
-      comp.ratio.value = 6
-      comp.attack.value = 0.003
-      comp.release.value = 0.16
-
-      if (this.sfxBus) {
-        try { this.sfxBus.disconnect() } catch { /* ignore */ }
-      }
       this.musicBus = this.ctx.createGain()
       this.musicBus.gain.value = 0.78
-      this.sfxBus = this.ctx.createGain()
-      this.sfxBus.gain.value = 0.6
-
-      this.musicBus.connect(comp)
-      this.sfxBus.connect(comp)
-      comp.connect(this.masterGain)
+      this.musicBus.connect(this.compNode)
 
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume()
@@ -269,6 +274,7 @@ export class SynthAudio {
     g.gain.setValueAtTime(0.32 * vel, when)
     g.gain.exponentialRampToValueAtTime(0.001, when + 0.045)
     osc.connect(g).connect(this.musicBus)
+    disconnectOnEnd(osc, g)
     osc.start(when)
     osc.stop(when + 0.05)
   }
@@ -283,6 +289,7 @@ export class SynthAudio {
     g.gain.setValueAtTime(0.62 * vel, when)
     g.gain.exponentialRampToValueAtTime(0.001, when + 0.22)
     osc.connect(g).connect(this.musicBus)
+    disconnectOnEnd(osc, g)
     osc.start(when)
     osc.stop(when + 0.23)
   }
@@ -299,6 +306,7 @@ export class SynthAudio {
       g.gain.setValueAtTime(0.34 * vel, when)
       g.gain.exponentialRampToValueAtTime(0.001, when + 0.16)
       src.connect(hp).connect(g).connect(this.musicBus)
+      disconnectOnEnd(src, hp, g)
       src.start(when)
       src.stop(when + 0.17)
     }
@@ -311,6 +319,7 @@ export class SynthAudio {
     bg.gain.setValueAtTime(0.26 * vel, when)
     bg.gain.exponentialRampToValueAtTime(0.001, when + 0.09)
     body.connect(bg).connect(this.musicBus)
+    disconnectOnEnd(body, bg)
     body.start(when)
     body.stop(when + 0.1)
   }
@@ -326,6 +335,7 @@ export class SynthAudio {
     g.gain.setValueAtTime(0.16 * vel, when)
     g.gain.exponentialRampToValueAtTime(0.001, when + dur)
     src.connect(hp).connect(g).connect(this.musicBus)
+    disconnectOnEnd(src, hp, g)
     src.start(when)
     src.stop(when + dur + 0.01)
   }
@@ -342,6 +352,7 @@ export class SynthAudio {
     g.gain.setValueAtTime(0.26 * vel, when)
     g.gain.exponentialRampToValueAtTime(0.001, when + 0.85)
     src.connect(bp).connect(g).connect(this.musicBus)
+    disconnectOnEnd(src, bp, g)
     src.start(when)
     src.stop(when + 0.9)
   }
@@ -361,6 +372,7 @@ export class SynthAudio {
     g.gain.linearRampToValueAtTime(0.28 * vel, when + 0.01)
     g.gain.exponentialRampToValueAtTime(0.001, when + dur + 0.03)
     osc.connect(lp).connect(g).connect(this.musicBus)
+    disconnectOnEnd(osc, lp, g)
     osc.start(when)
     osc.stop(when + dur + 0.04)
   }
@@ -378,6 +390,7 @@ export class SynthAudio {
       g.gain.linearRampToValueAtTime((0.14 * vel) / Math.sqrt(freqs.length), t + 0.012)
       g.gain.exponentialRampToValueAtTime(0.001, t + dur)
       osc.connect(g).connect(this.musicBus)
+      disconnectOnEnd(osc, g)
       osc.start(t)
       osc.stop(t + dur + 0.02)
     })
@@ -398,6 +411,7 @@ export class SynthAudio {
 
     shaper.connect(cab).connect(g).connect(this.musicBus)
 
+    let lastOsc: OscillatorNode | null = null
     freqs.forEach((f, idx) => {
       if (!this.ctx) return
       const osc = this.ctx.createOscillator()
@@ -407,7 +421,13 @@ export class SynthAudio {
       osc.connect(shaper)
       osc.start(when)
       osc.stop(when + dur + 0.05)
+      if (idx < freqs.length - 1) {
+        disconnectOnEnd(osc)
+      } else {
+        lastOsc = osc
+      }
     })
+    if (lastOsc) disconnectOnEnd(lastOsc, shaper, cab, g)
   }
 
   private playLead(when: number, freq: number, dur: number, vel: number): void {
@@ -434,6 +454,8 @@ export class SynthAudio {
     osc.connect(lp)
     osc2.connect(lp)
     lp.connect(g).connect(this.musicBus)
+    disconnectOnEnd(osc)
+    disconnectOnEnd(osc2, lp, g)
     osc.start(when)
     osc2.start(when)
     osc.stop(when + dur + 0.04)
