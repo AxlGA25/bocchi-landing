@@ -1,6 +1,7 @@
 import './style.css'
-import { initChat } from './chat.ts'
+import { initChat, type Emotion } from './chat.ts'
 import { initKessokuJam } from './game/kessokuModal.ts'
+import type { Live2DController } from './live2d.ts'
 
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches
@@ -179,5 +180,26 @@ initPointerFollow()
 initVoice()
 initMotions()
 initRms()
-initChat(syncHeroEmotion())
+
+const setHeroEmotion = syncHeroEmotion()
+let live2d: Live2DController | null = null
+
+initChat((emotion: Emotion) => {
+  setHeroEmotion(emotion)
+  live2d?.playEmotion(emotion)
+})
+
+void import('./live2d.ts')
+  .then(({ initLive2D }) =>
+    initLive2D((motion) => {
+      setHeroEmotion(motion)
+    }),
+  )
+  .then((ctrl) => {
+    live2d = ctrl
+  })
+  .catch(() => {
+    // Mantiene el fallback bocchi.webp si falla la carga diferida
+  })
+
 initKessokuJam()

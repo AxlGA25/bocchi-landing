@@ -6,7 +6,79 @@
 			"Bocchi.4096/texture_00.png"
 		],
 		"Physics": "Bocchi.physics3.json",
-		"DisplayInfo": "Bocchi.cdi3.json"
+		"DisplayInfo": "Bocchi.cdi3.json",
+		"Motions": {
+			"Idle": [
+				{
+					"File": "motions/Idle_Base_01.motion3.json",
+					"FadeInTime": 0.4,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Idle_Base_01": [
+				{
+					"File": "motions/Idle_Base_01.motion3.json",
+					"FadeInTime": 0.4,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Greeting_Shy": [
+				{
+					"File": "motions/Greeting_Shy.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Happy_Reaction": [
+				{
+					"File": "motions/Happy_Reaction.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Angry_Reaction": [
+				{
+					"File": "motions/Angry_Reaction.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Confused_Reaction": [
+				{
+					"File": "motions/Confused_Reaction.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Nervous_Loop": [
+				{
+					"File": "motions/Nervous_Loop.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Sad_Loop": [
+				{
+					"File": "motions/Sad_Loop.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Surprise_Reaction": [
+				{
+					"File": "motions/Surprise_Reaction.motion3.json",
+					"FadeInTime": 0.25,
+					"FadeOutTime": 0.4
+				}
+			],
+			"Thinking_Loop": [
+				{
+					"File": "motions/Thinking_Loop.motion3.json",
+					"FadeInTime": 0.3,
+					"FadeOutTime": 0.4
+				}
+			]
+		}
 	},
 	"Groups": [
 		{
