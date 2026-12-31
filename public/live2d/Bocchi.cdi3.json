@@ -1,0 +1,574 @@
+{
+	"Version": 3,
+	"Parameters": [
+		{
+			"Id": "ParamAngleX",
+			"GroupId": "",
+			"Name": "Angle X"
+		},
+		{
+			"Id": "ParamAngleY",
+			"GroupId": "",
+			"Name": "Angle Y"
+		},
+		{
+			"Id": "ParamAngleZ",
+			"GroupId": "",
+			"Name": "Angle Z"
+		},
+		{
+			"Id": "ParamEyeEmotion",
+			"GroupId": "",
+			"Name": "Eye Emotion"
+		},
+		{
+			"Id": "ParamFaceTremble",
+			"GroupId": "",
+			"Name": "Face Tremble"
+		},
+		{
+			"Id": "ParamEyeNervousSpin",
+			"GroupId": "",
+			"Name": "Eye Nervous Spin"
+		},
+		{
+			"Id": "ParamFaceShadow",
+			"GroupId": "",
+			"Name": "Face Shadow"
+		},
+		{
+			"Id": "ParamFaceSadShadow",
+			"GroupId": "",
+			"Name": "Face Sad Shadow"
+		},
+		{
+			"Id": "ParamFaceSweat",
+			"GroupId": "",
+			"Name": "Face Sweat"
+		},
+		{
+			"Id": "ParamEyeStarPulse",
+			"GroupId": "",
+			"Name": "Eye Star Pulse"
+		},
+		{
+			"Id": "ParamEyeLOpen",
+			"GroupId": "",
+			"Name": "EyeL Open"
+		},
+		{
+			"Id": "ParamEyeSquashLeft",
+			"GroupId": "",
+			"Name": "Eye Squash Left"
+		},
+		{
+			"Id": "ParamEyeLSmile",
+			"GroupId": "",
+			"Name": "EyeL Smile"
+		},
+		{
+			"Id": "ParamEyeROpen",
+			"GroupId": "",
+			"Name": "EyeR Open"
+		},
+		{
+			"Id": "ParamEyeSquashRight",
+			"GroupId": "",
+			"Name": "Eye Squash Right"
+		},
+		{
+			"Id": "ParamEyeRSmile",
+			"GroupId": "",
+			"Name": "EyeR Smile"
+		},
+		{
+			"Id": "ParamFaceBlush",
+			"GroupId": "",
+			"Name": "Face Blush"
+		},
+		{
+			"Id": "ParamIrisBounceX",
+			"GroupId": "",
+			"Name": "Iris Bounce X"
+		},
+		{
+			"Id": "ParamIrisBounceY",
+			"GroupId": "",
+			"Name": "Iris Bounce Y"
+		},
+		{
+			"Id": "ParamEyeBallX",
+			"GroupId": "",
+			"Name": "Eyeball X"
+		},
+		{
+			"Id": "ParamEyeBallY",
+			"GroupId": "",
+			"Name": "Eyeball Y"
+		},
+		{
+			"Id": "ParamBrowLY",
+			"GroupId": "",
+			"Name": "BrowL Y"
+		},
+		{
+			"Id": "ParamBrowRY",
+			"GroupId": "",
+			"Name": "BrowR Y"
+		},
+		{
+			"Id": "ParamBrowLX",
+			"GroupId": "",
+			"Name": "BrowL X"
+		},
+		{
+			"Id": "ParamBrowRX",
+			"GroupId": "",
+			"Name": "BrowR X"
+		},
+		{
+			"Id": "ParamBrowLAngle",
+			"GroupId": "",
+			"Name": "BrowL Angle"
+		},
+		{
+			"Id": "ParamBrowRAngle",
+			"GroupId": "",
+			"Name": "BrowR Angle"
+		},
+		{
+			"Id": "ParamBrowLForm",
+			"GroupId": "",
+			"Name": "BrowL Form"
+		},
+		{
+			"Id": "ParamBrowRForm",
+			"GroupId": "",
+			"Name": "BrowR Form"
+		},
+		{
+			"Id": "ParamMouthForm",
+			"GroupId": "",
+			"Name": "Mouth Form"
+		},
+		{
+			"Id": "ParamMouthEmotion",
+			"GroupId": "",
+			"Name": "Mouth Emotion"
+		},
+		{
+			"Id": "ParamMouthOpenY",
+			"GroupId": "",
+			"Name": "Mouth Open"
+		},
+		{
+			"Id": "ParamViseme",
+			"GroupId": "",
+			"Name": "Mouth Viseme"
+		},
+		{
+			"Id": "ParamCheek",
+			"GroupId": "",
+			"Name": "Cheek"
+		},
+		{
+			"Id": "ParamBodyAngleX",
+			"GroupId": "",
+			"Name": "Body X"
+		},
+		{
+			"Id": "ParamBodyAngleY",
+			"GroupId": "",
+			"Name": "Body Y"
+		},
+		{
+			"Id": "ParamBodyAngleZ",
+			"GroupId": "",
+			"Name": "Body Z"
+		},
+		{
+			"Id": "ParamArmRight",
+			"GroupId": "",
+			"Name": "Arm Right"
+		},
+		{
+			"Id": "ParamElbowRight",
+			"GroupId": "",
+			"Name": "Elbow Right"
+		},
+		{
+			"Id": "ParamWristRight",
+			"GroupId": "",
+			"Name": "Wrist Right"
+		},
+		{
+			"Id": "ParamSleeveMoveRight",
+			"GroupId": "",
+			"Name": "Sleeve Move Right"
+		},
+		{
+			"Id": "ParamArmLeft",
+			"GroupId": "",
+			"Name": "Arm Left"
+		},
+		{
+			"Id": "ParamElbowLeft",
+			"GroupId": "",
+			"Name": "Elbow Left"
+		},
+		{
+			"Id": "ParamWristLeft",
+			"GroupId": "",
+			"Name": "Wrist Left"
+		},
+		{
+			"Id": "ParamSleeveMoveLeft",
+			"GroupId": "",
+			"Name": "Sleeve Move Left"
+		},
+		{
+			"Id": "ParamBreath",
+			"GroupId": "",
+			"Name": "Breath"
+		},
+		{
+			"Id": "ParamHairFront",
+			"GroupId": "",
+			"Name": "Hair Move Front"
+		},
+		{
+			"Id": "ParamHairSide",
+			"GroupId": "",
+			"Name": "Hair Move Side"
+		},
+		{
+			"Id": "ParamHairBack",
+			"GroupId": "",
+			"Name": "Hair Move Back"
+		},
+		{
+			"Id": "ParamHairAhoge",
+			"GroupId": "",
+			"Name": "Hair Move Ahoge"
+		},
+		{
+			"Id": "ParamSkirtMove",
+			"GroupId": "",
+			"Name": "Skirt Move"
+		},
+		{
+			"Id": "ParamJacketMove",
+			"GroupId": "",
+			"Name": "Jacket Move"
+		}
+	],
+	"ParameterGroups": [],
+	"Parts": [
+		{
+			"Id": "Part7",
+			"Name": "Bocchi_Ojos_Emocionales.psd"
+		},
+		{
+			"Id": "Part",
+			"Name": "06_Bocas"
+		},
+		{
+			"Id": "Part3",
+			"Name": "04_Ojos"
+		},
+		{
+			"Id": "Part4",
+			"Name": "07_Efectos_Faciales"
+		},
+		{
+			"Id": "Part5",
+			"Name": "09_Efectos_Externos"
+		},
+		{
+			"Id": "Part8",
+			"Name": "Bocchi_Master_cuello.psd"
+		},
+		{
+			"Id": "Part9",
+			"Name": "Brazos_Codos.psd"
+		},
+		{
+			"Id": "Part2",
+			"Name": "08_Accesorios_Cabello"
+		},
+		{
+			"Id": "Part6",
+			"Name": "04_Ojos_V2"
+		},
+		{
+			"Id": "Ojo_Izquierdo",
+			"Name": "Ojo_Izquierdo"
+		},
+		{
+			"Id": "Ojo_Derecho",
+			"Name": "Ojo_Derecho"
+		},
+		{
+			"Id": "Ojo_Nervioso_Derecho",
+			"Name": "Ojo_Nervioso_Derecho"
+		},
+		{
+			"Id": "Ojos_Nerviosos_Izquierdo",
+			"Name": "Ojos_Nerviosos_Izquierdo"
+		}
+	],
+	"ArtMeshes": [
+		{
+			"Id": "Boca_L",
+			"Name": "Boca_L"
+		},
+		{
+			"Id": "Boca_R",
+			"Name": "Boca_R"
+		},
+		{
+			"Id": "Boca_F",
+			"Name": "Boca_F"
+		},
+		{
+			"Id": "Boca_U_Abierta",
+			"Name": "Boca_U_Abierta"
+		},
+		{
+			"Id": "Boca_O_Abierta",
+			"Name": "Boca_O_Abierta"
+		},
+		{
+			"Id": "Boca_MPB",
+			"Name": "Boca_MPB"
+		},
+		{
+			"Id": "Boca_A_Abierta",
+			"Name": "Boca_A_Abierta"
+		},
+		{
+			"Id": "Boca_I_Abierta",
+			"Name": "Boca_I_Abierta"
+		},
+		{
+			"Id": "Boca_E_Abierta",
+			"Name": "Boca_E_Abierta"
+		},
+		{
+			"Id": "Boca_Sorprendida",
+			"Name": "Boca_Sorprendida"
+		},
+		{
+			"Id": "Boca_Feliz",
+			"Name": "Boca_Feliz"
+		},
+		{
+			"Id": "Boca_Triste",
+			"Name": "Boca_Triste"
+		},
+		{
+			"Id": "Boca_Nerviosa",
+			"Name": "Boca_Nerviosa"
+		},
+		{
+			"Id": "Boca_Reposo",
+			"Name": "Boca_Reposo"
+		},
+		{
+			"Id": "Ceja_Derecha",
+			"Name": "Ceja_Derecha"
+		},
+		{
+			"Id": "Ceja_Izquierda",
+			"Name": "Ceja_Izquierda"
+		},
+		{
+			"Id": "ArtMesh0",
+			"Name": "03_Flequillo_Cabello_Frontal_Efecto"
+		},
+		{
+			"Id": "ArtMesh1",
+			"Name": "03_Flequillo_Cabello_Frontal"
+		},
+		{
+			"Id": "Pliegue_Izquierdo",
+			"Name": "Pliegue_Izquierdo"
+		},
+		{
+			"Id": "Iris_Izquierdo",
+			"Name": "Iris_Izquierdo"
+		},
+		{
+			"Id": "Blanco_Ojo_Izquierdo",
+			"Name": "Blanco_Ojo_Izquierdo"
+		},
+		{
+			"Id": "Pliegue_Derecho",
+			"Name": "Pliegue_Derecho"
+		},
+		{
+			"Id": "Pestanas_Derecho",
+			"Name": "Pestanas_Derecho"
+		},
+		{
+			"Id": "Iris_Derecho",
+			"Name": "Iris_Derecho"
+		},
+		{
+			"Id": "ArtMesh2",
+			"Name": "Blanco_Ojo_Derecho}"
+		},
+		{
+			"Id": "Sombra_Nerviosa",
+			"Name": "Sombra_Nerviosa"
+		},
+		{
+			"Id": "Sombra_Triste",
+			"Name": "Sombra_Triste"
+		},
+		{
+			"Id": "Accesorio_Amarillo",
+			"Name": "Accesorio_Amarillo"
+		},
+		{
+			"Id": "Accesorio_Azul",
+			"Name": "Accesorio_Azul"
+		},
+		{
+			"Id": "Mechon_Lateral",
+			"Name": "Mechon_Lateral"
+		},
+		{
+			"Id": "Rubor_Mejillas",
+			"Name": "Rubor_Mejillas"
+		},
+		{
+			"Id": "ArtMesh4",
+			"Name": "10_Torso_Chaqueta_efecto"
+		},
+		{
+			"Id": "ArtMesh6",
+			"Name": "12_Manga_Derecha_efecto"
+		},
+		{
+			"Id": "ArtMesh7",
+			"Name": "14_Mano_Derecha"
+		},
+		{
+			"Id": "ArtMesh9",
+			"Name": "11_Manga_Izquierda_efecto"
+		},
+		{
+			"Id": "ArtMesh10",
+			"Name": "13_Mano_Izquierda"
+		},
+		{
+			"Id": "Torso_Chaqueta",
+			"Name": "Torso_Chaqueta"
+		},
+		{
+			"Id": "ArtMesh12",
+			"Name": "15_Falda"
+		},
+		{
+			"Id": "ArtMesh13",
+			"Name": "16_Pierna_Izquierda"
+		},
+		{
+			"Id": "ArtMesh14",
+			"Name": "17_Pierna_Derecha"
+		},
+		{
+			"Id": "ArtMesh15",
+			"Name": "02_Cabello_Trasero"
+		},
+		{
+			"Id": "Pestanas_Izquierdo",
+			"Name": "Pestanas_Izquierdo"
+		},
+		{
+			"Id": "Brillo_Nervioso_Derecho",
+			"Name": "Brillo_Nervioso_Derecho"
+		},
+		{
+			"Id": "Iris_Nervioso_Derecho",
+			"Name": "Iris_Nervioso_Derecho"
+		},
+		{
+			"Id": "Base_Nervioso_Derecho",
+			"Name": "Base_Nervioso_Derecho"
+		},
+		{
+			"Id": "Brillo_Nervioso_Izquierdo",
+			"Name": "Brillo_Nervioso_Izquierdo"
+		},
+		{
+			"Id": "Iris_Nervioso_Izquierdo",
+			"Name": "Iris_Nervioso_Izquierdo"
+		},
+		{
+			"Id": "Base_Nervioso_Izquierdo",
+			"Name": "Base_Nervioso_Izquierdo"
+		},
+		{
+			"Id": "Pupila_Feliz_Izquierda",
+			"Name": "Pupila_Feliz_Izquierda"
+		},
+		{
+			"Id": "Iris_Triste_Izquierdo",
+			"Name": "Iris_Triste_Izquierdo"
+		},
+		{
+			"Id": "Iris_Triste_Derecho",
+			"Name": "Iris_Triste_Derecho"
+		},
+		{
+			"Id": "Pupila_Feliz_Derecha",
+			"Name": "Pupila_Feliz_Derecha"
+		},
+		{
+			"Id": "Iris_Sorprendido_Izquierdo",
+			"Name": "Iris_Sorprendido_Izquierdo"
+		},
+		{
+			"Id": "Iris_Sorprendido_Derecho",
+			"Name": "Iris_Sorprendido_Derecho"
+		},
+		{
+			"Id": "Gotas_Sudor",
+			"Name": "Gotas_Sudor"
+		},
+		{
+			"Id": "ArtMesh3",
+			"Name": "05_Nariz"
+		},
+		{
+			"Id": "Lineas_Temblor",
+			"Name": "Lineas_Temblor"
+		},
+		{
+			"Id": "ArtMesh18",
+			"Name": "Cabeza_Base"
+		},
+		{
+			"Id": "ArtMesh17",
+			"Name": "Cuello_Base"
+		},
+		{
+			"Id": "Brazo_Superior_Derecho",
+			"Name": "Brazo_Superior_Derecho"
+		},
+		{
+			"Id": "Antebrazo_Derecho",
+			"Name": "Antebrazo_Derecho"
+		},
+		{
+			"Id": "Antebrazo_Izquierdo",
+			"Name": "Antebrazo_Izquierdo"
+		},
+		{
+			"Id": "Brazo_Superior_Izquierdo",
+			"Name": "Brazo_Superior_Izquierdo"
+		}
+	]
+}
